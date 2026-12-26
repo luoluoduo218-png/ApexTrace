@@ -8,7 +8,9 @@ public sealed record AppPreferences(
     double RealtimeTrackPanelRatio = 0.54,
     double ReplayTrackPanelRatio = 0.60,
     string? LmuInstallationPath = null,
-    string Language = LocalizationManager.ChineseLanguage);
+    string Language = LocalizationManager.ChineseLanguage,
+    bool UseThreeDimensionalMaps = false,
+    bool UseExternalRoads = true);
 
 public sealed class AppPreferencesStore
 {

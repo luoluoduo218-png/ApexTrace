@@ -2,18 +2,58 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:r="clr-namespace:ApexTrace.Rendering;assembly=ApexTrace.Rendering"
+             xmlns:controls="clr-namespace:ApexTrace.App.Controls"
              xmlns:pages="clr-namespace:ApexTrace.App.Pages"
-             Loaded="OnLoaded">
+             Loaded="OnLoaded" Unloaded="OnUnloaded" PreviewKeyDown="Page_OnPreviewKeyDown">
+    <UserControl.Resources>
+        <Style x:Key="CameraButton" TargetType="RadioButton" BasedOn="{StaticResource SegmentRadioButtonStyle}">
+            <Setter Property="Padding" Value="10,4"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="GroupName" Value="ReplayCamera"/>
+            <EventSetter Event="Click" Handler="Camera_OnClick"/>
+        </Style>
+        <Style x:Key="MapTool" TargetType="Button" BasedOn="{StaticResource IconButtonStyle}">
+            <Setter Property="Background" Value="#DD081521"/>
+            <Setter Property="Padding" Value="4,3"/>
+            <Setter Property="MinWidth" Value="29"/>
+            <Setter Property="FontSize" Value="16"/>
+        </Style>
+        <Style x:Key="StatisticLabel" TargetType="TextBlock" BasedOn="{StaticResource TelemetryLabelStyle}">
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        </Style>
+        <Style x:Key="StatisticValue" TargetType="TextBlock" BasedOn="{StaticResource TelemetryValueStyle}">
+            <Setter Property="FontSize" Value="18"/>
+            <Setter Property="Margin" Value="0,2,0,0"/>
+        </Style>
+    </UserControl.Resources>
     <Grid>
         <Grid.RowDefinitions><RowDefinition Height="54" /><RowDefinition Height="*" /><RowDefinition Height="132" /></Grid.RowDefinitions>
 
         <Grid>
             <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-            <ListBox ItemsSource="{Binding ReplayableLaps}" SelectedItem="{Binding SelectedReplayLap, Mode=TwoWay}" Style="{StaticResource FlatListBoxStyle}" ItemContainerStyle="{StaticResource LapTabListBoxItemStyle}" ScrollViewer.HorizontalScrollBarVisibility="Hidden" Margin="0,0,8,7">
-                <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ListBox.ItemsPanel>
-                <ListBox.ItemTemplate><DataTemplate><StackPanel Orientation="Horizontal"><TextBlock Text="圈" Foreground="{Binding RelativeSource={RelativeSource AncestorType=ListBoxItem}, Path=Foreground}" /><TextBlock Text="{Binding LapNumber}" FontSize="16" FontWeight="SemiBold" Margin="5,0,7,0" Foreground="{Binding RelativeSource={RelativeSource AncestorType=ListBoxItem}, Path=Foreground}" /><TextBlock Text="{Binding LapTimeSeconds, Converter={StaticResource SecondsToLapTime}}" Foreground="{Binding RelativeSource={RelativeSource AncestorType=ListBoxItem}, Path=Foreground}" /></StackPanel></DataTemplate></ListBox.ItemTemplate>
-            </ListBox>
+            <DockPanel Margin="0,0,10,7">
+                <ComboBox DockPanel.Dock="Left" Width="210" ItemsSource="{Binding ReplayableLaps}" SelectedItem="{Binding SelectedReplayLap, Mode=TwoWay}"
+                          Style="{StaticResource DarkComboBoxStyle}" VerticalAlignment="Center">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{Binding LapNumber, StringFormat=圈 {0}}" FontWeight="SemiBold"/>
+                                <TextBlock Text="{Binding LapTimeSeconds, Converter={StaticResource SecondsToLapTime}}" Margin="10,0,7,0"/>
+                                <TextBlock Text="{Binding StatusText}" FontSize="11" Foreground="{StaticResource WarningAmberBrush}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
+                <UniformGrid Columns="3" VerticalAlignment="Center" Margin="12,0">
+                    <TextBlock Text="{Binding Sector1TimeText, StringFormat=S1   {0}}" Foreground="{StaticResource TextSecondaryBrush}" TextAlignment="Center"/>
+                    <TextBlock Text="{Binding Sector2TimeText, StringFormat=S2   {0}}" Foreground="{StaticResource TextSecondaryBrush}" TextAlignment="Center"/>
+                    <TextBlock Text="{Binding Sector3TimeText, StringFormat=S3   {0}}" Foreground="{StaticResource TextSecondaryBrush}" TextAlignment="Center"/>
+                </UniformGrid>
+            </DockPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,7">
+                <Button Content="逐弯对比" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding CompareReplayCommand}" Margin="0,0,7,0" Padding="14,8"/>
                 <Button Content="▷  开始记录" Style="{StaticResource BaseButtonStyle}" Command="{Binding StartRecordingCommand}" Width="132" Margin="0,0,7,0" Padding="10,8" />
                 <Button Content="■  结束记录" Style="{StaticResource DangerButtonStyle}" Command="{Binding EndRecordingCommand}" Width="132" Padding="10,8" />
             </StackPanel>
@@ -25,32 +65,99 @@
                 <ColumnDefinition Width="10" />
                 <ColumnDefinition x:Name="DataPanelColumn" Width="1.08*" MinWidth="360" />
             </Grid.ColumnDefinitions>
-            <Grid Margin="0,0,0,8">
-                <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="136" /></Grid.RowDefinitions>
-                <Border Style="{StaticResource CardStyle}" Padding="0" Margin="0,0,0,8" ClipToBounds="True">
+            <Grid x:Name="TrackContainer" Margin="0,0,0,8">
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition x:Name="StatisticsColumn" Width="0"/></Grid.ColumnDefinitions>
+                <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="104" /></Grid.RowDefinitions>
+                <Border Grid.ColumnSpan="2" Style="{StaticResource CardStyle}" Padding="0" Margin="0,0,0,8" ClipToBounds="True">
                     <Grid>
-                        <r:TrackCanvasControl x:Name="ReplayTrack" TrackPoints="{Binding ReplayTrackPoints}" ReferencePoints="{Binding ComparisonReferencePoints}" ReferenceColor="#748191" Events="{Binding ReplayEvents}" CurrentProgress="{Binding ReplayProgress}" />
-                        <ToggleButton Style="{StaticResource CollapsibleMapLegendStyle}" HorizontalAlignment="Left"
+                        <r:TrackMapControl x:Name="ReplayTrack" RoadPoints="{Binding TrackPoints}" Scenery="{Binding ReviewScenery}" PitLanePaths="{Binding PitLanePaths}" TrackPoints="{Binding ReplayTrackPoints}" Events="{Binding ReplayEvents}" CurrentProgress="{Binding ReplayProgress}" CameraResetToken="{Binding CameraResetToken}" />
+                        <ToggleButton Visibility="{Binding UseTwoDimensionalMaps, Converter={StaticResource BoolToVisibility}}"
+                                      Style="{StaticResource CollapsibleMapLegendStyle}" IsChecked="False" HorizontalAlignment="Left"
                                       VerticalAlignment="Top" Margin="13" ToolTip="点击收起或显示赛道图例">
                             <StackPanel>
                                 <StackPanel Orientation="Horizontal"><TextBlock Text="赛道地图  |  " FontSize="16" FontWeight="SemiBold" /><TextBlock Text="{Binding TrackName, Mode=OneWay}" FontSize="16" FontWeight="SemiBold" /></StackPanel>
                                 <StackPanel Orientation="Horizontal" Margin="0,10,0,0"><Border Width="30" Height="5" CornerRadius="3" Background="{StaticResource PrimaryBlueBrush}" Margin="0,6,10,0" /><TextBlock Text="当前圈轨迹" Foreground="{StaticResource TextSecondaryBrush}" /></StackPanel>
-                                <StackPanel Orientation="Horizontal" Margin="0,6,0,0"><Border Width="30" Height="3" Background="#748191" Margin="0,7,10,0" /><TextBlock Text="参考轨迹（最佳圈）" Foreground="{StaticResource TextSecondaryBrush}" /></StackPanel>
                                 <StackPanel Orientation="Horizontal" Margin="0,6,0,0"><Ellipse Width="10" Height="10" Fill="{StaticResource DangerRedBrush}" Margin="10,4,20,0" /><TextBlock Text="刹车点" Foreground="{StaticResource TextSecondaryBrush}" /></StackPanel>
                                 <StackPanel Orientation="Horizontal" Margin="0,6,0,0"><Ellipse Width="10" Height="10" Fill="{StaticResource WarningAmberBrush}" Margin="10,4,20,0" /><TextBlock Text="弯心 / 入弯" Foreground="{StaticResource TextSecondaryBrush}" /></StackPanel>
                                 <StackPanel Orientation="Horizontal" Margin="0,6,0,0"><Ellipse Width="10" Height="10" Fill="{StaticResource SuccessGreenBrush}" Margin="10,4,20,0" /><TextBlock Text="补油点" Foreground="{StaticResource TextSecondaryBrush}" /></StackPanel>
                             </StackPanel>
                         </ToggleButton>
-                        <StackPanel HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,10,10"><Button Content="＋" Style="{StaticResource IconButtonStyle}" Click="ZoomIn_OnClick" FontSize="22" /><Button Content="－" Style="{StaticResource IconButtonStyle}" Click="ZoomOut_OnClick" FontSize="22" Margin="0,4,0,0" /><Button Content="⌗" Style="{StaticResource IconButtonStyle}" Click="Fit_OnClick" FontSize="18" Margin="0,4,0,0" /></StackPanel>
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="16"><TextBlock Text="▦" FontSize="27" Margin="0,0,9,0" /><StackPanel><TextBlock Text="{Binding TrackName}" FontWeight="SemiBold" /><TextBlock Text="地图与时间轴双向同步" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" /></StackPanel></StackPanel>
+                        <Grid VerticalAlignment="Bottom" Margin="10">
+                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <Border Visibility="{Binding UseThreeDimensionalMaps, Converter={StaticResource BoolToVisibility}}"
+                                    Background="#CC081521" CornerRadius="5" Padding="9,5" HorizontalAlignment="Left"
+                                    ToolTip="{Binding TrackDataStatusText}">
+                                <DockPanel>
+                                    <Ellipse Width="6" Height="6" Fill="#5DCAFF" Margin="0,0,7,0"/>
+                                    <TextBlock Foreground="#DAEAF6" FontSize="11" TextTrimming="CharacterEllipsis">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                                <Setter Property="Text" Value="{Binding TrackQualityText}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding CurrentSession}" Value="{x:Null}">
+                                                        <Setter Property="Text" Value="等待赛道数据"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </DockPanel>
+                            </Border>
+                            <StackPanel Visibility="{Binding UseTwoDimensionalMaps, Converter={StaticResource BoolToVisibility}}">
+                                <TextBlock Text="{Binding TrackName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Text="{Binding TrackDataStatusText}" Foreground="{StaticResource WarningAmberBrush}" FontSize="11"
+                                           TextTrimming="CharacterEllipsis" ToolTip="{Binding TrackDataDiagnostic}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="6,0,0,0">
+                                <Button Content="＋" Style="{StaticResource MapTool}" Click="ZoomIn_OnClick" ToolTip="放大"/>
+                                <Button Content="－" Style="{StaticResource MapTool}" Click="ZoomOut_OnClick" ToolTip="缩小" Margin="4,0"/>
+                                <Button Content="⌗" Style="{StaticResource MapTool}" Click="Fit_OnClick" ToolTip="适应地图"/>
+                            </StackPanel>
+                        </Grid>
                     </Grid>
                 </Border>
 
-                <Border Grid.Row="1" Style="{StaticResource CardStyle}" Padding="14,10">
-                    <Grid><Grid.RowDefinitions><RowDefinition Height="23" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-                        <TextBlock Text="回放控制" FontWeight="SemiBold" />
-                        <Grid Grid.Row="1" Margin="0,8,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="12" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="12" /><ColumnDefinition Width="Auto" /><ColumnDefinition /></Grid.ColumnDefinitions>
-                            <Button Content="⏯" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding ToggleReplayCommand}" Width="64" FontSize="21" ToolTip="播放 / 暂停（空格）" />
+                <Border Grid.Row="1" Style="{StaticResource CardStyle}" Padding="12,9">
+                    <Grid><Grid.RowDefinitions><RowDefinition Height="29" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                        <Grid Visibility="{Binding UseTwoDimensionalMaps, Converter={StaticResource BoolToVisibility}}">
+                            <TextBlock Text="回放控制" FontWeight="SemiBold"/>
+                            <TextBlock Text="{Binding ReplayAvailabilityText}" HorizontalAlignment="Right" Style="{StaticResource StatisticLabel}"/>
+                        </Grid>
+                        <Grid Visibility="{Binding UseThreeDimensionalMaps, Converter={StaticResource BoolToVisibility}}">
+                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <Viewbox HorizontalAlignment="Left" StretchDirection="DownOnly" Margin="0,0,8,0">
+                                <StackPanel Orientation="Horizontal">
+                                    <RadioButton Style="{StaticResource CameraButton}" Content="追车" IsChecked="True"
+                                                 Tag="{x:Static r:Track3DCameraMode.Chase}"/>
+                                    <RadioButton Style="{StaticResource CameraButton}" Content="总览" Tag="{x:Static r:Track3DCameraMode.Overview}"/>
+                                    <RadioButton Style="{StaticResource CameraButton}" Content="定点" Tag="{x:Static r:Track3DCameraMode.Corner}"
+                                                 ToolTip="锁定当前路段的机位"/>
+                                    <CheckBox Content="环境" Margin="14,0,0,0" FontSize="12" Cursor="Hand" VerticalAlignment="Center"
+                                              Foreground="{StaticResource TextSecondaryBrush}"
+                                              IsChecked="{Binding ShowEnvironment, ElementName=ReplayTrack, Mode=TwoWay}"/>
+                                </StackPanel>
+                            </Viewbox>
+                            <Button Grid.Column="1" x:Name="InspectorButton" AutomationProperties.AutomationId="RoadInspector"
+                                    Content="赛道剖面 ↗" Click="Inspector_OnClick" Style="{StaticResource BaseButtonStyle}" Padding="10,4"
+                                    FontSize="12" Foreground="#8ED6FF" Background="#0D2943" BorderBrush="#22547E"/>
+                        </Grid>
+                        <Viewbox Grid.Row="1" Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left">
+                        <Grid Height="43"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="12" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="12" /><ColumnDefinition Width="Auto" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                            <Button Style="{StaticResource PrimaryButtonStyle}" Command="{Binding ToggleReplayCommand}" Width="64"
+                                    ToolTip="播放 / 暂停（空格）" AutomationProperties.AutomationId="ToggleLapReplay">
+                                <Path Fill="White" Width="16" Height="17">
+                                    <Path.Style>
+                                        <Style TargetType="Path">
+                                            <Setter Property="Data" Value="M 2,0 L 16,8.5 L 2,17 Z"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                                    <Setter Property="Data" Value="M 1,0 H 6 V 17 H 1 Z M 10,0 H 15 V 17 H 10 Z"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Path.Style>
+                                </Path>
+                            </Button>
                             <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="8,0,0,0"><Button Content="◀ 事件" Style="{StaticResource IconButtonStyle}" Command="{Binding JumpToEventCommand}" CommandParameter="-1" /><Button Content="事件 ▶" Style="{StaticResource IconButtonStyle}" Command="{Binding JumpToEventCommand}" CommandParameter="1" Margin="4,0,0,0" /></StackPanel>
                             <StackPanel Grid.Column="3" Orientation="Horizontal">
                                 <RadioButton Content="0.25x" Style="{StaticResource SegmentRadioButtonStyle}" GroupName="ReplayRate" IsChecked="{Binding PlaybackRate, Converter={StaticResource DoubleEquals}, ConverterParameter=0.25, Mode=OneWay}" Command="{Binding SetPlaybackRateCommand}" CommandParameter="0.25" Padding="13,10" />
@@ -59,22 +166,68 @@
                                 <RadioButton Content="2x" Style="{StaticResource SegmentRadioButtonStyle}" GroupName="ReplayRate" IsChecked="{Binding PlaybackRate, Converter={StaticResource DoubleEquals}, ConverterParameter=2, Mode=OneWay}" Command="{Binding SetPlaybackRateCommand}" CommandParameter="2" Padding="13,10" />
                             </StackPanel>
                             <StackPanel Grid.Column="5" Orientation="Horizontal"><Button Content="◀ 10s" Style="{StaticResource IconButtonStyle}" Command="{Binding SeekReplayCommand}" CommandParameter="-10" /><Button Content="10s ▶" Style="{StaticResource IconButtonStyle}" Command="{Binding SeekReplayCommand}" CommandParameter="10" Margin="4,0,0,0" /></StackPanel>
-                            <TextBlock Grid.Column="6" Text="{Binding ReplayAvailabilityText}" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="12,0,0,0" />
                         </Grid>
+                        </Viewbox>
+                    </Grid>
+                </Border>
+                <Border Grid.Row="1" Grid.Column="1" x:Name="SurfaceStatistics" Style="{StaticResource CardStyle}"
+                        Visibility="Collapsed" Padding="14,8" Margin="10,0,0,0">
+                    <Grid>
+                        <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="30"/></Grid.RowDefinitions>
+                        <UniformGrid Columns="4" VerticalAlignment="Center">
+                            <StackPanel>
+                                <TextBlock Text="圈内距离" Style="{StaticResource StatisticLabel}"/>
+                                <TextBlock x:Name="DistanceValue" Style="{StaticResource StatisticValue}"/>
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Text="路面高程" Style="{StaticResource StatisticLabel}" ToolTip="游戏世界坐标下的高程估计，非海拔"/>
+                                <TextBlock x:Name="ElevationValue" Style="{StaticResource StatisticValue}" Foreground="#66D4FF"/>
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Text="纵坡" Style="{StaticResource StatisticLabel}"/>
+                                <TextBlock x:Name="GradeValue" Style="{StaticResource StatisticValue}"/>
+                            </StackPanel>
+                            <StackPanel ToolTip="正值表示右侧较高，负值表示左侧较高。横线表示观测不足，坡度未知。">
+                                <TextBlock Text="横坡估计 (+右高)" Style="{StaticResource StatisticLabel}"/>
+                                <TextBlock x:Name="BankValue" Style="{StaticResource StatisticValue}"/>
+                            </StackPanel>
+                        </UniformGrid>
+                        <Border Grid.Row="1" BorderThickness="0,1,0,0" BorderBrush="{StaticResource BorderBrush}" Padding="0,6,0,0"
+                                Background="Transparent" ToolTip="白线来自边界观测或外部几何，灰蓝线为估算。左右观测率只计本场，横坡含其他场次和外部几何。">
+                            <UniformGrid Columns="3">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="左侧边界观测" Style="{StaticResource StatisticLabel}"/>
+                                    <TextBlock x:Name="LeftCoverage" Margin="6,0,0,0" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="右侧边界观测" Style="{StaticResource StatisticLabel}"/>
+                                    <TextBlock x:Name="RightCoverage" Margin="6,0,0,0" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="横坡覆盖" Style="{StaticResource StatisticLabel}"/>
+                                    <TextBlock x:Name="BankCoverage" Margin="6,0,0,0" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </UniformGrid>
+                        </Border>
                     </Grid>
                 </Border>
             </Grid>
 
-            <GridSplitter Grid.Column="1" Style="{StaticResource PanelGridSplitterStyle}"
+            <GridSplitter x:Name="PanelSplitter" Grid.Column="1" Style="{StaticResource PanelGridSplitterStyle}"
                           DragCompleted="MainGridSplitter_OnDragCompleted" ToolTip="左右拖动，调整赛道图与遥测数据比例" />
 
-            <Grid Grid.Column="2" Margin="0,0,0,8">
-                <Grid.RowDefinitions><RowDefinition Height="2.25*" /><RowDefinition Height="1*" /></Grid.RowDefinitions>
-                <Viewbox Stretch="Fill"><pages:TelemetryDashboard Width="600" Height="500" /></Viewbox>
+            <Grid x:Name="TelemetryPanel" Grid.Column="2" Margin="0,0,0,8">
+                <Grid.RowDefinitions><RowDefinition Height="2.05*" /><RowDefinition Height="1*" /></Grid.RowDefinitions>
+                <Viewbox Stretch="Fill"><pages:TelemetryDashboard Width="600" Height="500" ShowBestLapComparison="False" /></Viewbox>
                 <Border Grid.Row="1" Style="{StaticResource CardStyle}" Padding="10,8" Margin="0,8,0,0">
                     <Grid><Grid.RowDefinitions><RowDefinition Height="24" /><RowDefinition Height="*" /></Grid.RowDefinitions>
                         <Grid><TextBlock Text="事件日志" FontWeight="SemiBold" /><TextBlock Text="刹车 · 油门 · 换挡 · 车辆电子 · 圈状态" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Right" FontSize="11" /></Grid>
-                        <DataGrid Grid.Row="1" ItemsSource="{Binding ReplayEventRows}" Margin="0,5,0,0" RowHeight="25" ColumnHeaderHeight="27" FontSize="11">
+                        <DataGrid Grid.Row="1" ItemsSource="{Binding ReplayEventRows}" MouseDoubleClick="EventLog_OnDoubleClick" Margin="0,5,0,0" RowHeight="25" ColumnHeaderHeight="27" FontSize="11">
+                            <DataGrid.Resources>
+                                <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
+                                    <Setter Property="Padding" Value="8,3"/>
+                                </Style>
+                            </DataGrid.Resources>
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="时间" Binding="{Binding TimeText}" Width="1.15*" />
                                 <DataGridTemplateColumn Header="事件" Width="1.2*"><DataGridTemplateColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding EventText}" Foreground="{Binding Accent}" VerticalAlignment="Center" /></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
@@ -89,11 +242,32 @@
 
         <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="14,9">
             <Grid><Grid.RowDefinitions><RowDefinition Height="20" /><RowDefinition Height="58" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-                <Grid><TextBlock Text="事件时间轴" FontWeight="SemiBold" /><TextBlock Text="完整单圈事件 · 拖动可定位地图、仪表和事件日志" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Right" FontSize="11" /></Grid>
-                <r:ReplayTimelineControl Grid.Row="1" Events="{Binding ReplayEvents}" StartSeconds="{Binding ReplayStartSeconds}" DurationSeconds="{Binding ReplayDurationSeconds}" Progress="{Binding ReplayProgress, Mode=TwoWay}" />
-                <Grid Grid.Row="2"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                    <StackPanel Orientation="Horizontal"><TextBlock Text="{Binding ReplayElapsedText}" Foreground="{StaticResource BlueHighlightBrush}" FontSize="16" FontWeight="SemiBold" /><TextBlock Text=" / " Foreground="{StaticResource TextSecondaryBrush}" /><TextBlock Text="{Binding ReplayTotalText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="16" /></StackPanel>
-                    <Slider Grid.Column="1" Minimum="0" Maximum="1" Value="{Binding ReplayProgress, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="18,0" VerticalAlignment="Center" />
+                <Grid x:Name="EventHeading"><TextBlock Text="事件时间轴" FontWeight="SemiBold" /><TextBlock Text="完整单圈事件 · 拖动可定位地图、仪表和事件日志" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Right" FontSize="11" /></Grid>
+                <r:ReplayTimelineControl x:Name="EventTimeline" Grid.Row="1" Events="{Binding ReplayEvents}" StartSeconds="{Binding ReplayStartSeconds}" DurationSeconds="{Binding ReplayDurationSeconds}" Progress="{Binding ReplayProgress, Mode=TwoWay, UpdateSourceTrigger=Explicit}" IsScrubbing="{Binding IsReplayScrubbing, Mode=TwoWay}" />
+                <DockPanel x:Name="ProfileHeading" Visibility="Collapsed" LastChildFill="False">
+                    <TextBlock Text="高程剖面" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="HeightRange" Foreground="#66D4FF" FontWeight="SemiBold" Margin="10,0,22,0"/>
+                    <TextBlock DockPanel.Dock="Right" Text="拖动剖面定位回放" Style="{StaticResource StatisticLabel}"/>
+                    <StackPanel Orientation="Horizontal" ToolTip="按回放时间统计，离轨、断帧和未匹配路面的区间留空。">
+                        <TextBlock Text="高程覆盖" Style="{StaticResource StatisticLabel}"/>
+                        <TextBlock x:Name="HeightCoverage" FontSize="12" Margin="8,0,22,0" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" ToolTip="用留出圈检查多圈高程的一致性。缺少独立测绘数据，实际赛道的绝对误差未知。">
+                        <TextBlock Text="留出圈高差 · 中位数 / P95" Style="{StaticResource StatisticLabel}"/>
+                        <TextBlock x:Name="HoldoutValue" FontSize="12" Margin="8,0,24,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="几何缺口" Style="{StaticResource StatisticLabel}" ToolTip="主路面上无法连续建模的断点数"/>
+                        <TextBlock x:Name="GapCount" FontSize="12" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </DockPanel>
+                <controls:ReplayRoadProfile x:Name="RoadProfile" Grid.Row="1" Visibility="Collapsed"
+                                            AutomationProperties.AutomationId="ReplayRoadProfile"
+                                            Progress="{Binding ReplayProgress, Mode=TwoWay, UpdateSourceTrigger=Explicit}"
+                                            IsScrubbing="{Binding IsReplayScrubbing, Mode=TwoWay}"/>
+                <TextBlock x:Name="NoElevation" Grid.Row="1" Visibility="Collapsed" HorizontalAlignment="Center"
+                           Text="当前片段没有可用的路面高程" Style="{StaticResource StatisticLabel}"/>
+                <Grid Grid.Row="2"><Grid.ColumnDefinitions><ColumnDefinition Width="180" /><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <Grid Margin="0,0,8,0"><Grid.ColumnDefinitions><ColumnDefinition Width="82"/><ColumnDefinition Width="16"/><ColumnDefinition Width="82"/></Grid.ColumnDefinitions><TextBlock Text="{Binding ReplayElapsedText}" Foreground="{StaticResource BlueHighlightBrush}" FontSize="16" FontWeight="SemiBold" TextAlignment="Right" /><TextBlock Grid.Column="1" Text="/" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center" /><TextBlock Grid.Column="2" Text="{Binding ReplayTotalText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="16" /></Grid>
+                    <controls:ReplayProgressSlider x:Name="ReplayProgressSlider" Grid.Column="1" AutomationProperties.AutomationId="ReplayProgressSlider" Minimum="0" Maximum="1" Value="{Binding ReplayProgress, Mode=TwoWay, UpdateSourceTrigger=Explicit}" IsScrubbing="{Binding IsReplayScrubbing, Mode=TwoWay}" Margin="10,0,18,0" VerticalAlignment="Center" />
                     <Button Grid.Column="2" Content="⌗ 适应地图" Style="{StaticResource IconButtonStyle}" Click="Fit_OnClick" Padding="12,6" />
                 </Grid>
             </Grid>

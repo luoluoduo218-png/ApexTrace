@@ -3,6 +3,7 @@ using System.Windows;
 using ApexTrace.Analysis;
 using ApexTrace.Lmu;
 using ApexTrace.Storage;
+using ApexTrace.Track;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Serilog;
@@ -35,12 +36,14 @@ public partial class App : Application
             {
                 services.AddSingleton<LmuInstallationProbe>();
                 services.AddSingleton<LmuDuckDbImporter>();
+                services.AddSingleton<LmuBroadcastTrackMapClient>();
                 services.AddSingleton<ApexTracePackageService>();
                 services.AddSingleton<DrivingEventDetector>();
                 services.AddSingleton<EvidenceRecommendationEngine>();
                 services.AddSingleton<SessionAnalysisEngine>();
                 services.AddSingleton(new AppPreferencesStore(Path.Combine(appRoot, "settings.json")));
-                services.AddSingleton(sp => new LocalSessionRepository(Path.Combine(appRoot, "Sessions")));
+                services.AddSingleton(new LocalSessionRepository(Path.Combine(appRoot, "Sessions"),
+                    new RoadCatalog(Path.Combine(appRoot, "Tracks"))));
                 services.AddSingleton<MainViewModel>();
                 services.AddSingleton<MainWindow>();
             })

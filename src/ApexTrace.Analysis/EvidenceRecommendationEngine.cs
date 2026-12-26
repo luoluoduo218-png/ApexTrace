@@ -2,102 +2,128 @@ using ApexTrace.Core;
 
 namespace ApexTrace.Analysis;
 
-public sealed class EvidenceRecommendationEngine
+public sealed record SetupDiagnosis(int ValidLapCount, IReadOnlyList<LapRecord> ComparableLaps,
+    double? MedianLapSeconds, double? SpreadSeconds, string Summary, string Conditions, string NextStep,
+    IReadOnlyList<SetupFinding> Findings, IReadOnlyList<Recommendation> Recommendations)
 {
-    public IReadOnlyList<Recommendation> Analyze(TelemetrySession session)
+    public IReadOnlyList<SetupLapConditions> Screening { get; init; } = [];
+    public SetupGarage? Garage { get; init; }
+}
+
+public sealed record SetupFinding(string Signal, string Title, string Scope, double StartMeters,
+    double EndMeters, IReadOnlyList<LapRecord> Laps, string Metric, IReadOnlyList<string> Evidence,
+    string DrivingCheck, string Experiment, string Risk, string Validation, string Rollback)
+{
+    public double? FocusMeters { get; init; }
+    public int? WheelIndex { get; init; }
+    public SetupParameter? Parameter { get; init; }
+    public bool? Increase { get; init; }
+    public string? Alternative { get; init; }
+    public bool Paired { get; init; }
+    internal Guid EvidenceSessionId { get; init; }
+    public bool Actionable => Parameter.HasValue && Increase.HasValue;
+}
+
+public sealed record SetupLapConditions(LapRecord Lap, string Exclusion, double FuelLiters, double TrackCelsius,
+    double Rain, double Wetness, string FrontCompound, string RearCompound, VehicleControlSettings? Controls,
+    double BrakeBiasRear)
+{
+    public bool Eligible => Exclusion.Length == 0;
+    public byte TrackGrip { get; init; }
+    public double? LengthMeters { get; init; }
+    public IReadOnlyList<double>? TireWear { get; init; }
+    public IReadOnlyList<double>? CarcassCelsius { get; init; }
+    internal int? VehicleId { get; init; }
+}
+
+public sealed partial class EvidenceRecommendationEngine
+{
+    public IReadOnlyList<Recommendation> Analyze(TelemetrySession session) => Diagnose(session).Recommendations;
+    public IReadOnlyList<Recommendation> Analyze(TelemetrySession session, SetupGarage? garage) =>
+        Diagnose(session, garage).Recommendations;
+
+    public SetupDiagnosis Diagnose(TelemetrySession session, SetupGarage? garage = null)
     {
-        var validCompleteLaps = session.Laps.Where(lap => lap.IsComplete && lap.IsValid).ToArray();
-        if (validCompleteLaps.Length < 3)
-        {
-            return [];
-        }
+        garage = SetupGarage.Resolve(session, garage);
+        var screening = session.Laps.Select(lap => InspectLap(session, lap)).ToArray();
+        int valid = screening.Count(x => UsableLap(x.Lap));
+        var group = SelectGroup(screening);
+        var laps = group.Select(x => x.Lap).ToArray();
+        var times = laps.Select(x => x.LapTimeSeconds).Order().ToArray();
+        double? median = times.Length == 0 ? null : Median(times);
+        double? spread = times.Length < 2 ? null : times[^1] - times[0];
+        var enough = group.Length >= MinimumLaps;
+        var findings = new List<SetupFinding>();
+        if (enough) FindSignals(session, laps, findings, garage);
+        // An observation has no B setup to undo. Keep its exported guidance
+        // as conservative as the read-only on-screen review.
+        for (var i = 0; i < findings.Count; i++)
+            if (!findings[i].Actionable)
+                findings[i] = findings[i] with { Rollback = "保持当前设置，无需回退。" };
+        string summary = !enough ? "可比圈不足 3 圈，暂缓调校"
+            : findings.Count == 0 ? "未检出稳定复现的信号" : $"有 {findings.Count} 项重复现象可复核";
+        string next = !enough ? CollectionAdvice(screening)
+            : findings.Count == 0 ? "先保持当前设置。若有明确症状，在同一弯道重复操作并记录。"
+            : "先在相同弯道复核驾驶动作。只有重复现象仍存在且车辆允许调整时，才做单变量对照。";
+        string conditions = Describe(group);
+        var recommendations = findings.Select(f => new Recommendation(1, Guid.NewGuid(), f.Actionable ? "Setup" : "Observation", f.Scope, f.Title,
+            f.Evidence, null, null, "", null, null, null, [f.DrivingCheck, f.Experiment, f.Risk, f.Validation, f.Rollback])).ToArray();
+        return new(valid, laps, median, spread, summary, conditions, next, findings, recommendations)
+            { Screening = screening, Garage = garage };
+    }
 
-        var recommendations = new List<Recommendation>();
-        var recentLaps = validCompleteLaps.TakeLast(Math.Min(5, validCompleteLaps.Length)).ToArray();
-        var orderedTimes = recentLaps.Select(lap => lap.LapTimeSeconds).Order().ToArray();
-        var predictedLapTime = orderedTimes[orderedTimes.Length / 2];
-        var spread = orderedTimes[^1] - orderedTimes[0];
-        var lastLapTime = recentLaps[^1].LapTimeSeconds;
-        var confidence = Math.Clamp(0.9 - spread / Math.Max(1, predictedLapTime), 0.55, 0.9);
-        recommendations.Add(new Recommendation(
-            1,
-            Guid.NewGuid(),
-            "Prediction",
-            "Next valid lap",
-            $"下一有效圈基准预测：{predictedLapTime:F3} s",
-            [
-                $"最近 {recentLaps.Length} 个完整有效圈：{string.Join(", ", recentLaps.Select(lap => $"{lap.LapTimeSeconds:F3}s"))}",
-                $"圈时范围 {orderedTimes[0]:F3}–{orderedTimes[^1]:F3}s，跨度 {spread:F3}s"
-            ],
-            lastLapTime,
-            predictedLapTime,
-            "s",
-            Math.Max(0, lastLapTime - predictedLapTime),
-            Math.Max(0, lastLapTime - predictedLapTime),
-            confidence,
-            ["在相近燃油、轮胎和天气条件下完成下一有效圈", "将实测圈时与预测基准比较；条件明显变化时重新建立基准"]));
+    private static string CollectionAdvice(SetupLapConditions[] screening)
+    {
+        var recent = screening.Where(s => UsableLap(s.Lap)).TakeLast(MinimumLaps).ToArray();
+        var issue = recent.LastOrDefault(s => !s.Eligible)?.Exclusion;
+        if (issue is null && recent.Length == MinimumLaps) issue = CompareConditions(recent);
+        var context = string.IsNullOrEmpty(issue) ? "" : $"{issue}，近期有效圈暂时无法合并比较。";
+        var capture = issue?.StartsWith("缺少", StringComparison.Ordinal) == true ? "开启 LMU 实时采集。" : "";
+        return context + capture + "保持车载设置、轮胎和天气一致，在同一驾驶段连续完成至少 3 个节奏相近的有效圈。";
+    }
 
-        var analyzedSamples = session.Samples.Where(sample => validCompleteLaps.Any(lap =>
-            sample.LapNumber == lap.LapNumber
-            && sample.SessionElapsedSeconds >= lap.StartedAtSeconds
-            && sample.SessionElapsedSeconds <= lap.EndedAtSeconds)).ToArray();
-        var brakingSamples = analyzedSamples.Where(sample => sample.Brake >= 0.15).ToArray();
-        var absSamples = brakingSamples.Where(sample => sample.AbsActive).ToArray();
-        var controls = analyzedSamples.LastOrDefault()?.Controls;
-        if (brakingSamples.Length > 0 && absSamples.Length >= brakingSamples.Length * 0.03)
+    private static string Describe(SetupLapConditions[] group)
+    {
+        if (group.Length == 0) return "缺少满足筛选条件的记录。";
+        string Span(Func<SetupLapConditions, double> value)
         {
-            var rate = absSamples.Length / (double)brakingSamples.Length;
-            recommendations.Add(new Recommendation(
-                1,
-                Guid.NewGuid(),
-                "Setup",
-                "ABS / braking",
-                $"ABS {controls?.Abs ?? 0}：建议做相邻一级 A/B 测试",
-                [
-                    $"{validCompleteLaps.Length} 个有效圈的重刹样本中，ABS 介入占 {rate:P1}",
-                    $"介入覆盖 {absSamples.Select(sample => sample.LapNumber).Distinct().Count()} 个圈，并非单次偶发"
-                ],
-                controls?.Abs,
-                null,
-                "level",
-                0,
-                0.2,
-                Math.Clamp(0.55 + validCompleteLaps.Length * 0.05, 0.6, 0.85),
-                ["先保持当前值完成 2 圈作为基线", "仅改 ABS 相邻一级再完成 2 圈", "比较制动距离、ABS 介入率和弯心最低速度；若变差立即恢复"]));
+            var low = group.Min(value).ToString("F1");
+            var high = group.Max(value).ToString("F1");
+            return low == high ? low : $"{low}–{high}";
         }
+        var tires = Same(group[0].FrontCompound, group[0].RearCompound) ? group[0].FrontCompound :
+            $"{group[0].FrontCompound}/{group[0].RearCompound}";
+        return $"{tires} · 油量 {Span(x => x.FuelLiters)} L · 赛道 {Span(x => x.TrackCelsius)} °C";
+    }
 
-        var highThrottleSamples = analyzedSamples.Where(sample => sample.Throttle > 0.75).ToArray();
-        var tcSamples = highThrottleSamples.Where(sample => sample.TcActive).ToArray();
-        if (highThrottleSamples.Length > 0 && tcSamples.Length >= highThrottleSamples.Length * 0.01)
-        {
-            var first = tcSamples[0];
-            recommendations.Add(new Recommendation(
-                1,
-                Guid.NewGuid(),
-                "Setup",
-                "TC / corner exit",
-                $"TC Slip {controls?.TractionControlSlip ?? 0} / Cut {controls?.TractionControlCut ?? 0}：建议单变量 A/B 测试",
-                [
-                    $"{tcSamples.Length} 个样本在油门 >75% 时记录到 TC 介入（占高油门样本 {tcSamples.Length / (double)highThrottleSamples.Length:P1}）",
-                    $"首次集中介入位于圈 {first.LapNumber}、{first.LapDistanceMeters:F1}m"
-                ],
-                controls?.TractionControlSlip,
-                null,
-                "level",
-                0,
-                0.25,
-                Math.Min(0.9, 0.55 + validCompleteLaps.Length * 0.05),
-                ["保持燃油、轮胎和天气接近，只调整 TC Slip 或 TC Cut 其中一项", "各跑 2 个有效圈，比较介入距离、出弯油门和圈时", "不直接写回游戏；由车手确认后手动调整"]));
-        }
+    private static double Median(double[] ordered) =>
+        (ordered[(ordered.Length - 1) / 2] + ordered[ordered.Length / 2]) / 2;
 
-        if (recommendations.All(recommendation => recommendation.Type != "Setup"))
+    private static bool UsableLap(LapRecord l) => l.IsComplete && l.IsValid &&
+        double.IsFinite(l.StartedAtSeconds) && double.IsFinite(l.EndedAtSeconds) && l.EndedAtSeconds > l.StartedAtSeconds &&
+        l.LapTimeSeconds > 0 && double.IsFinite(l.LapTimeSeconds) &&
+        l.Timing is not ({ InPits: true } or { Unscored: true } or { ConflictingResultSeconds: not null });
+
+    // Prefer the most recent set with sufficient support. Never concatenate
+    // disjoint runs merely because their clocks or lap numbers happen to match.
+    private static SetupLapConditions[] SelectGroup(SetupLapConditions[] all)
+    {
+        SetupLapConditions[] best = [];
+        for (int end = all.Length - 1; end >= 0; end--)
         {
-            recommendations.Add(new Recommendation(
-                1, Guid.NewGuid(), "Setup", "Baseline", "电子辅助介入稳定，暂不建议改动调教",
-                [$"已检查 {validCompleteLaps.Length} 个完整有效圈", "ABS/TC 介入率未达到重复性调教阈值"],
-                null, null, string.Empty, 0, 0, 0.75,
-                ["保留当前设定作为基线", "先用双圈对比的分段数据定位可重复的时间损失，再做单变量调教"]));
+            if (!all[end].Eligible) continue;
+            // A/B takes place over short runs. Bound the number of aligned laps
+            // in memory for longer races with very little fuel consumption.
+            for (int start = end; start >= Math.Max(0, end - 7); start--)
+            {
+                if (start < end && (all[start].Lap.LapNumber + 1 != all[start + 1].Lap.LapNumber ||
+                    all[start + 1].Lap.StartedAtSeconds - all[start].Lap.EndedAtSeconds is < -.05 or > 2)) break;
+                var group = all[start..(end + 1)];
+                if (CompareConditions(group).Length != 0) break;
+                if (group.Length > best.Length) best = group;
+            }
+            if (best.Length >= MinimumLaps) break;
         }
-        return recommendations;
+        return best;
     }
 }

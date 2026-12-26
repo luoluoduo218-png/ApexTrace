@@ -1,0 +1,140 @@
+<UserControl x:Class="ApexTrace.App.Pages.GaragePanel"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <Style x:Key="Description" TargetType="TextBlock" BasedOn="{StaticResource LabelStyle}">
+            <Setter Property="LineHeight" Value="19"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="FontSize" Value="13"/>
+        </Style>
+        <Style x:Key="Input" TargetType="TextBox" BasedOn="{StaticResource DarkTextBoxStyle}">
+            <Setter Property="Padding" Value="6,4"/>
+            <Setter Property="Width" Value="55"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="Direction" TargetType="ToggleButton">
+            <Setter Property="Height" Value="29"/>
+            <Setter Property="Margin" Value="0,0,6,0"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Foreground" Value="#C0D2E3"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Outer" Background="#0D1B2C" BorderBrush="#304860" BorderThickness="1" CornerRadius="5" Padding="4,2">
+                            <Viewbox StretchDirection="DownOnly"><ContentPresenter/></Viewbox>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Outer" Property="Background" Value="#15433E"/>
+                                <Setter TargetName="Outer" Property="BorderBrush" Value="#36CBA1"/>
+                                <Setter Property="Foreground" Value="#8DF3D2"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Outer" Property="BorderBrush" Value="#86C7FF"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value=".36"/>
+                                <Setter Property="Cursor" Value="Arrow"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+    <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="14"/><ColumnDefinition Width="300"/></Grid.ColumnDefinitions>
+        <Border Style="{StaticResource CardStyle}" Padding="16">
+            <Grid>
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+                <DockPanel Margin="0,0,0,13">
+                    <Button DockPanel.Dock="Right" Command="{Binding Garage.CopyFrontLeftTargetCommand}" IsEnabled="{Binding Garage.CanCopy}"
+                            Content="左前目标复制到已选轮" Style="{StaticResource BaseButtonStyle}" FontSize="12" Padding="10,6"/>
+                    <StackPanel Margin="0,0,12,0">
+                        <TextBlock Text="{Binding VehicleName}" FontSize="17" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="只选本场车库实际开放的方向，可以双选。灰色方向不可选。" Style="{StaticResource Description}" Margin="0,4,0,0"/>
+                    </StackPanel>
+                </DockPanel>
+                <Border Grid.Row="1" Background="#112539" Padding="10,7,26,7" CornerRadius="5">
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="1.28*"/><ColumnDefinition Width="1*"/><ColumnDefinition Width="1.6*"/><ColumnDefinition Width="145"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="调校项目" Style="{StaticResource Description}"/>
+                        <TextBlock Grid.Column="1" Text="记录值" Style="{StaticResource Description}"/>
+                        <TextBlock Grid.Column="2" Text="可调方向" Style="{StaticResource Description}"/>
+                        <TextBlock Grid.Column="3" Text="热压目标 · kPa" Style="{StaticResource Description}" HorizontalAlignment="Center"/>
+                    </Grid>
+                </Border>
+                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled" Margin="0,4,0,0">
+                    <ItemsControl ItemsSource="{Binding Garage.Options}" IsEnabled="{Binding Garage.Editable}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Padding="10,7" BorderBrush="#1C3042" BorderThickness="0,0,0,1">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="1.28*"/><ColumnDefinition Width="1*"/><ColumnDefinition Width="1.6*"/><ColumnDefinition Width="145"/></Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,4,0" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                            <TextBlock Text="{Binding Source}" Foreground="#8DA7C3" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="1" Text="{Binding Value}" ToolTip="{Binding Value}" Margin="0,0,7,0" Foreground="#A5CFFF"
+                                                   VerticalAlignment="Center" FontSize="13" TextTrimming="CharacterEllipsis"/>
+                                        <UniformGrid Grid.Column="2" Rows="1" VerticalAlignment="Center">
+                                            <ToggleButton Content="{Binding LessTitle}" IsChecked="{Binding Less}" IsEnabled="{Binding AllowsLess}">
+                                                <ToggleButton.Style><Style TargetType="ToggleButton" BasedOn="{StaticResource Direction}">
+                                                    <Style.Triggers><DataTrigger Binding="{Binding IsCompound}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                                                </Style></ToggleButton.Style>
+                                            </ToggleButton>
+                                            <ToggleButton Content="{Binding MoreTitle}" IsChecked="{Binding More}" IsEnabled="{Binding AllowsMore}" Style="{StaticResource Direction}"/>
+                                        </UniformGrid>
+                                        <StackPanel Grid.Column="3" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" IsEnabled="{Binding Selected}"
+                                                    Visibility="{Binding IsPressure, Converter={StaticResource BoolToVisibility}}">
+                                            <TextBox Text="{Binding Low, UpdateSourceTrigger=PropertyChanged}" ToolTip="热压下限 · kPa" Style="{StaticResource Input}" MaxLength="7"/>
+                                            <TextBlock Text="–" Foreground="#86A3BD" VerticalAlignment="Center" Margin="5,0"/>
+                                            <TextBox Text="{Binding High, UpdateSourceTrigger=PropertyChanged}" ToolTip="热压上限 · kPa" Style="{StaticResource Input}" MaxLength="7"/>
+                                        </StackPanel>
+                                        <TextBox Grid.Column="3" Visibility="{Binding IsCompound, Converter={StaticResource BoolToVisibility}}" VerticalAlignment="Center"
+                                                 Width="132" MaxLength="64" IsEnabled="{Binding More}" Text="{Binding Alternative, UpdateSourceTrigger=PropertyChanged}"
+                                                 Style="{StaticResource Input}" ToolTip="填入本场允许的更耐久配方名称"/>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </Grid>
+        </Border>
+        <Border Grid.Column="2" Style="{StaticResource CardStyle}" Padding="18">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                    <TextBlock Text="{Binding Garage.Error}" TextWrapping="Wrap" Foreground="#FFBA69" Margin="0,0,0,6"/>
+                    <Button Command="{Binding ApplyGarageCommand}" IsEnabled="{Binding CanReport}" Content="应用并重新分析"
+                            Style="{StaticResource PrimaryButtonStyle}" Padding="10,10" AutomationProperties.AutomationId="ConfirmGarage"/>
+                    <Button Command="{Binding ResetGarageCommand}" IsEnabled="{Binding CanReport}" Content="恢复自动识别"
+                            Style="{StaticResource BaseButtonStyle}" Padding="10,7" Margin="0,8,0,0"/>
+                </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="0,0,6,0">
+                        <TextBlock Text="本场车库" FontWeight="SemiBold" FontSize="18"/>
+                        <TextBlock Text="{Binding TrackName}" Style="{StaticResource Description}" Margin="0,4,0,14"/>
+                        <CheckBox IsEnabled="{Binding Garage.CanChangeRule}" IsChecked="{Binding Garage.FixedSetup}" VerticalContentAlignment="Center"
+                                  Foreground="#E3EEF8" Content="本场使用固定设置"/>
+                        <Border Background="#112539" CornerRadius="7" Margin="0,14,0,12" Padding="12">
+                            <StackPanel>
+                                <TextBlock Text="已选择可调项目" Style="{StaticResource Description}"/>
+                                <TextBlock Text="{Binding Garage.Count, FallbackValue=0}" FontSize="26" FontWeight="SemiBold" Foreground="#63DDB9"/>
+                                <TextBlock Text="尚未应用" Foreground="#FFC175" FontSize="12" Visibility="{Binding Garage.Dirty, Converter={StaticResource BoolToVisibility}}"/>
+                                <TextBlock Text="本车左右联动" Foreground="#96BFF4" Margin="0,5,0,0" Visibility="{Binding Garage.Symmetric, Converter={StaticResource BoolToVisibility}}"/>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Text="胎压与配方" FontSize="14" FontWeight="SemiBold" Foreground="#93C2FF"/>
+                        <TextBlock Text="按车型资料填写暖胎后的热压范围。没有目标可留空。配方需填入本场允许的更耐久轮胎名称。" Style="{StaticResource Description}" Margin="0,4,0,12"/>
+                        <TextBlock Text="悬挂、空力与电控" FontSize="14" FontWeight="SemiBold" Foreground="#93C2FF"/>
+                        <TextBlock Text="按物理效果选方向。档位数字不能说明软硬或干预强弱，拿不准时请留空。" Style="{StaticResource Description}" Margin="0,4,0,12"/>
+                        <TextBlock Text="确认仅对本场生效，随报告导出，不会写入游戏。" Style="{StaticResource Description}"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+    </Grid>
+</UserControl>

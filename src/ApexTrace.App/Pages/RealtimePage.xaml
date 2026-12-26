@@ -8,8 +8,11 @@
         <Grid.RowDefinitions><RowDefinition Height="56" /><RowDefinition Height="*" /><RowDefinition Height="188" /></Grid.RowDefinitions>
 
         <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <TextBlock Text="实时采集" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" />
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <TextBlock Grid.Column="1" Text="{Binding CaptureHealthText}" Foreground="#A9CBEA" VerticalAlignment="Center" Margin="21,0"
+                       ToolTip="{Binding CaptureHealthText}" TextTrimming="CharacterEllipsis"/>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button Content="▷  开始记录" Style="{StaticResource BaseButtonStyle}" Command="{Binding StartRecordingCommand}" Width="176" Margin="0,0,10,0" ToolTip="连接 LMU 并进入赛道后开始只读采集" />
                 <Button Content="■  结束记录" Style="{StaticResource DangerButtonStyle}" Command="{Binding EndRecordingCommand}" Width="176" />
             </StackPanel>
@@ -23,14 +26,16 @@
             </Grid.ColumnDefinitions>
             <Border Style="{StaticResource CardStyle}" Padding="0" ClipToBounds="True">
                 <Grid>
-                    <r:TrackCanvasControl x:Name="RealtimeTrack" TrackPoints="{Binding RealtimeTrackPoints}" ReferencePoints="{Binding ComparisonReferencePoints}" ReferenceColor="#20C76F" CurrentProgress="{Binding RealtimeTrackProgress}" />
-                    <ToggleButton Style="{StaticResource CollapsibleMapLegendStyle}" HorizontalAlignment="Left"
+                    <r:TrackMapControl x:Name="RealtimeTrack" RoadPoints="{Binding RealtimeRoadPoints}" Scenery="{Binding RealtimeScenery}" PitLanePaths="{Binding PitLanePaths}" TrackPoints="{Binding RealtimeTrackPoints}" DynamicTrackPoints="{Binding RealtimeCurrentTracePoints}" CurrentPoint="{Binding RealtimeVehiclePoint}" ReferencePoints="{Binding FastestLapPoints}" FastestLapPoints="{Binding FastestLapPoints}" ReferenceColor="#20C76F" CurrentProgress="{Binding RealtimeTrackProgress}" ReferenceProgress="{Binding RealtimeFastestLapProgress}" FastestLapProgress="{Binding RealtimeFastestLapProgress}" CameraResetToken="{Binding CameraResetToken}" />
+                    <ToggleButton Style="{StaticResource CollapsibleMapLegendStyle}" HorizontalAlignment="Left" Visibility="{Binding UseTwoDimensionalMaps, Converter={StaticResource BoolToVisibility}}"
                                   VerticalAlignment="Top" Margin="14" ToolTip="点击收起或显示赛道图例">
                         <StackPanel>
                             <StackPanel Orientation="Horizontal"><TextBlock Text="赛道地图  |  " FontSize="16" FontWeight="SemiBold" /><TextBlock Text="{Binding TrackName, Mode=OneWay}" FontSize="16" FontWeight="SemiBold" /></StackPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,12,0,0"><Border Width="34" Height="5" CornerRadius="3" Background="{StaticResource PrimaryBlueBrush}" Margin="0,6,10,0" /><TextBlock Text="当前圈轨迹" Foreground="{StaticResource TextSecondaryBrush}" /></StackPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,7,0,0"><Border Width="34" Height="5" CornerRadius="3" Background="{StaticResource SuccessGreenBrush}" Margin="0,6,10,0" /><TextBlock Text="参考轨迹（最佳圈）" Foreground="{StaticResource TextSecondaryBrush}" /></StackPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,7,0,0"><Ellipse Width="9" Height="9" Fill="White" Margin="12,4,23,0" /><TextBlock Text="当前位置" Foreground="{StaticResource TextSecondaryBrush}" /></StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,7,0,0"><Border Width="34" Height="3" Background="#718A95" Margin="0,6,10,0" /><TextBlock Text="维修区参考路径" Foreground="{StaticResource TextSecondaryBrush}" /></StackPanel>
+                            <TextBlock Text="{Binding RealtimeRoadStatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" TextWrapping="Wrap" MaxWidth="410" Margin="0,9,0,0" />
                         </StackPanel>
                     </ToggleButton>
                     <StackPanel HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,12,12">
@@ -38,8 +43,11 @@
                         <Button Content="－" Style="{StaticResource IconButtonStyle}" Click="ZoomOut_OnClick" FontSize="23" Margin="0,4,0,0" ToolTip="缩小" />
                         <Button Content="⌗" Style="{StaticResource IconButtonStyle}" Click="Fit_OnClick" FontSize="19" Margin="0,4,0,0" ToolTip="适应窗口；也可双击地图" />
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="18">
-                        <TextBlock Text="▦" FontSize="28" Margin="0,0,10,0" /><StackPanel><TextBlock Text="{Binding TrackName}" FontWeight="SemiBold" /><TextBlock Text="滚轮缩放 · 拖动平移 · 双击复位" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" /></StackPanel>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="18" IsHitTestVisible="False">
+                        <TextBlock Text="▦" FontSize="28" Margin="0,0,10,0" /><StackPanel><TextBlock Text="{Binding TrackName}" FontWeight="SemiBold" />
+                            <TextBlock Text="滚轮缩放 · 拖动平移 · 双击复位" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" Visibility="{Binding UseTwoDimensionalMaps, Converter={StaticResource BoolToVisibility}}"/>
+                            <TextBlock Text="左键旋转 · 右键平移 · 滚轮缩放 · F 定位" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" Visibility="{Binding UseThreeDimensionalMaps, Converter={StaticResource BoolToVisibility}}"/>
+                        </StackPanel>
                     </StackPanel>
                 </Grid>
             </Border>

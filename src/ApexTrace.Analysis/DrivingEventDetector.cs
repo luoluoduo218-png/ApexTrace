@@ -7,74 +7,92 @@ public sealed class DrivingEventDetector
     public IReadOnlyList<DrivingEvent> Detect(IReadOnlyList<TelemetrySample> samples)
     {
         var events = new List<DrivingEvent>();
-        if (samples.Count < 2)
+        if (samples.Count < 2) return events;
+        var brake = new Switch(.02, .05, .03, DrivingEventType.BrakeStarted);
+        var throttle = new Switch(.02, .05, .03, DrivingEventType.ThrottleStarted);
+        var full = new Switch(.90, .95, .10, DrivingEventType.FullThrottle);
+        var turn = new Switch(.045, .075, .08, DrivingEventType.TurnIn);
+        var lastAbs = double.NegativeInfinity;
+        var lastTc = double.NegativeInfinity;
+        var gapLimit = samples.Zip(samples.Skip(1), (a, b) => b.SessionElapsedSeconds - a.SessionElapsedSeconds)
+            .Take(100).Count(dt => dt is > 0 and < .1) >= Math.Min(5, samples.Count - 1) ? .25 : 1;
+        var previous = samples[0];
+        foreach (var current in samples)
         {
-            return events;
-        }
-
-        var braking = samples[0].Brake >= 0.05;
-        var throttling = samples[0].Throttle >= 0.05;
-        var absActive = samples[0].AbsActive;
-        var tcActive = samples[0].TcActive;
-        var gear = samples[0].Gear;
-
-        for (var index = 1; index < samples.Count; index++)
-        {
-            var previous = samples[index - 1];
-            var current = samples[index];
-            if (current.LapNumber == previous.LapNumber + 1)
+            var dt = current.SessionElapsedSeconds - previous.SessionElapsedSeconds;
+            var newLap = current.LapNumber == previous.LapNumber + 1;
+            var reset = dt < 0 || dt > gapLimit || current.LapNumber != previous.LapNumber;
+            if (newLap && dt is >= 0 and <= 1)
             {
-                events.Add(Create(current, DrivingEventType.LapStarted, current.LapNumber, "LMU lap number changed"));
                 events.Add(Create(previous, DrivingEventType.LapCompleted, previous.LapNumber, "Consecutive lap samples confirmed"));
+                events.Add(Create(current, DrivingEventType.LapStarted, current.LapNumber, "LMU lap number changed"));
             }
+            if (reset)
+            {
+                lastAbs = lastTc = double.NegativeInfinity;
+                brake.Reset(); throttle.Reset(); full.Reset(); turn.Reset();
+            }
+            brake.Update(current, current.Brake, events, dt);
+            throttle.Update(current, current.Throttle, events, dt);
+            full.Update(current, current.Throttle, events, dt);
+            turn.Update(current, Math.Abs(current.Steering), events, dt);
+            if (!reset)
+            {
+                if (current.AbsActive && !previous.AbsActive && current.SessionElapsedSeconds - lastAbs > .2)
+                    events.Add(Create(current, DrivingEventType.AbsActivation, 1, "LMU ABS active"));
+                if (current.TcActive && !previous.TcActive && current.SessionElapsedSeconds - lastTc > .2)
+                    events.Add(Create(current, DrivingEventType.TcActivation, 1, "LMU TC active"));
+                if (current.Gear != previous.Gear)
+                    events.Add(Create(current, DrivingEventType.GearShift, current.Gear, "LMU gear changed"));
+                if (current.Scoring is { } score && previous.Scoring is { } prior && score.InPits != prior.InPits)
+                    events.Add(Create(current, score.InPits ? DrivingEventType.PitEntry : DrivingEventType.PitExit,
+                        score.InPits ? 1 : 0, "LMU pit lane flag"));
+            }
+            if (current.AbsActive) lastAbs = current.SessionElapsedSeconds;
+            if (current.TcActive) lastTc = current.SessionElapsedSeconds;
+            previous = current;
+        }
+        return events.OrderBy(e => e.SessionElapsedSeconds).ToArray();
+    }
 
-            if (!braking && previous.Brake < 0.02 && current.Brake >= 0.05)
-            {
-                braking = true;
-                events.Add(Create(current, DrivingEventType.BrakeStarted, current.Brake, "Brake crossed 5% after being below 2%"));
-            }
-            else if (braking && current.Brake < 0.02)
-            {
-                braking = false;
-                events.Add(Create(current, DrivingEventType.BrakeReleased, current.Brake, "Brake fell below 2%"));
-            }
+    private sealed class Switch(double low, double high, double hold, DrivingEventType type)
+    {
+        private bool _armed, _active;
+        private TelemetrySample? _start, _peak;
+        private double _initial, _maximum;
 
-            if (!throttling && previous.Throttle < 0.02 && current.Throttle >= 0.05)
-            {
-                throttling = true;
-                events.Add(Create(current, DrivingEventType.ThrottleStarted, current.Throttle, "Throttle crossed 5%"));
-            }
-            else if (throttling && current.Throttle < 0.02)
-            {
-                throttling = false;
-            }
-
-            if (current.Throttle >= 0.95 && previous.Throttle < 0.95)
-            {
-                events.Add(Create(current, DrivingEventType.FullThrottle, current.Throttle, "Throttle crossed 95%"));
-            }
-
-            if (!absActive && current.AbsActive)
-            {
-                events.Add(Create(current, DrivingEventType.AbsActivation, 1, "LMU ABS event became active"));
-            }
-
-            if (!tcActive && current.TcActive)
-            {
-                events.Add(Create(current, DrivingEventType.TcActivation, 1, "LMU TC event became active"));
-            }
-
-            if (gear != current.Gear)
-            {
-                gear = current.Gear;
-                events.Add(Create(current, DrivingEventType.GearShift, gear, "LMU gear event changed"));
-            }
-
-            absActive = current.AbsActive;
-            tcActive = current.TcActive;
+        public void Reset()
+        {
+            _armed = _active = false;
+            _start = _peak = null;
         }
 
-        return events;
+        public void Update(TelemetrySample sample, double value, List<DrivingEvent> events, double dt)
+        {
+            if (!double.IsFinite(value)) { Reset(); return; }
+            if (value < low)
+            {
+                if (_active && type == DrivingEventType.BrakeStarted)
+                {
+                    events.Add(Create(_peak!, DrivingEventType.PeakBrake, _maximum, "Highest brake during application"));
+                    events.Add(Create(sample, DrivingEventType.BrakeReleased, value, "Brake below 2%"));
+                }
+                Reset();
+                _armed = true;
+                return;
+            }
+            if (!_armed) return;
+            if (_start is null)
+            {
+                if (value < high) return;
+                _start = _peak = sample;
+                _initial = _maximum = value;
+            }
+            if (value > _maximum) { _maximum = value; _peak = sample; }
+            if (_active || (sample.SessionElapsedSeconds - _start.SessionElapsedSeconds < hold && dt < hold)) return;
+            _active = true;
+            events.Add(Create(_start, type, _initial, $"Threshold {high:P1} after < {low:P1}"));
+        }
     }
 
     private static DrivingEvent Create(TelemetrySample sample, DrivingEventType type, double value, string evidence) =>

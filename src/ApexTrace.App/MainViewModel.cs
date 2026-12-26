@@ -1,9 +1,11 @@
 using System.Collections.ObjectModel;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Threading;
 using ApexTrace.Analysis;
 using ApexTrace.Core;
@@ -21,6 +23,23 @@ namespace ApexTrace.App;
 
 public partial class MainViewModel : ObservableObject
 {
+    private static readonly string[] TelemetryPropertyNames =
+    [
+        nameof(SpeedText), nameof(SpeedValue), nameof(GearText), nameof(RpmText), nameof(RpmValue),
+        nameof(ThrottleValue), nameof(BrakeValue), nameof(ThrottleText), nameof(BrakeText), nameof(SteeringText),
+        nameof(SteeringDegrees), nameof(LateralGValue), nameof(LongitudinalGValue), nameof(LateralGText),
+        nameof(LongitudinalGText), nameof(LapTimeText), nameof(BestDeltaText), nameof(AbsLevelText),
+        nameof(TcLevelText), nameof(AbsStatusText), nameof(TcStatusText), nameof(IsErsAvailable), nameof(ErsBatteryText),
+        nameof(ErsStateText), nameof(BrakeBiasText), nameof(BrakeBiasDetailText), nameof(FrontLeftTireTempText),
+        nameof(FrontRightTireTempText), nameof(RearLeftTireTempText), nameof(RearRightTireTempText),
+        nameof(FrontLeftBrakeTempText), nameof(FrontRightBrakeTempText), nameof(RearLeftBrakeTempText), nameof(RearRightBrakeTempText),
+        nameof(FrontLeftTireWearText), nameof(FrontRightTireWearText), nameof(RearLeftTireWearText), nameof(RearRightTireWearText),
+        nameof(FuelText), nameof(FuelRemainingLapsText), nameof(LapDistanceText), nameof(CurrentLapText),
+        nameof(CurrentTireText), nameof(CurrentTireAccent), nameof(CurrentWeatherText), nameof(WeatherIconText),
+        nameof(WeatherPrecipitationText), nameof(WeatherDetailText), nameof(AmbientText), nameof(TrackTemperatureText),
+        nameof(ReplayLapText), nameof(ReplayElapsedText), nameof(ReplayTotalText), nameof(DurationText), nameof(SessionType)
+    ];
+
     private readonly LmuInstallationProbe _probe;
     private readonly LmuDuckDbImporter _importer;
     private readonly ApexTracePackageService _packages;
@@ -28,30 +47,47 @@ public partial class MainViewModel : ObservableObject
     private readonly DrivingEventDetector _eventDetector;
     private readonly EvidenceRecommendationEngine _recommendationEngine;
     private readonly SessionAnalysisEngine _sessionAnalysisEngine;
+    private readonly LmuBroadcastTrackMapClient _broadcastTrackMapClient;
     private readonly AppPreferencesStore _preferencesStore;
     private AppPreferences _preferences;
-    private readonly DispatcherTimer _replayTimer;
     private readonly DispatcherTimer _connectionTimer;
     private long _lastReplayTickTimestamp;
+    private double _replayAnchorProgress;
+    private double _lastReplayAbsoluteProgress;
+    private TimeSpan? _lastReplayRenderingTime;
+    private bool _isReplayClockSubscribed;
+    private bool _resumeReplayAfterScrub;
+    private long _lastReplayTelemetryTimestamp;
+    private bool _isInitializing = true;
+    private bool _isInternalReplayProgressUpdate;
+    private bool _isReplayTickUpdate;
     private CancellationTokenSource? _recordingCancellation;
     private Task? _captureTask;
     private SessionRecorder? _recorder;
     private readonly ConcurrentQueue<TelemetrySample> _liveSamples = new();
     private readonly List<TrackPoint> _liveTrackPoints = [];
     private IReadOnlyList<TrackPoint> _liveTrackPointsSnapshot = [];
+    private IReadOnlyList<TrackPoint> _liveCurrentTraceSnapshot = [];
     private readonly List<TelemetrySample> _livePedalTraceSamples = [];
     private IReadOnlyList<TelemetrySample> _livePedalTraceSnapshot = [];
     private LmuSessionContext? _liveContext;
     private Exception? _captureException;
-    private DateTimeOffset _lastLiveSampleAtUtc;
+    private long _lastLiveTimestamp;
     private int? _liveTrackLapNumber;
     private IReadOnlyList<TelemetrySample> _replaySamples = [];
     private IReadOnlyList<TrackPoint> _replayTrackPoints = [];
     private IReadOnlyList<DrivingEvent> _replayEvents = [];
+    private IReadOnlyList<TelemetrySample> _comparisonCurrentSamples = [];
+    private IReadOnlyList<TelemetrySample> _comparisonReferenceSamples = [];
     private IReadOnlyList<LapRecord> _liveLaps = [];
     private IReadOnlyList<TrackPoint> _completedLiveTrackPoints = [];
+    private IReadOnlyList<TrackPoint> _completedLiveRoadPoints = [];
+    private TrackDefinition? _liveOfficialTrack;
     private IReadOnlyList<MultiLapRow> _multiLapRows = [];
     private IReadOnlyList<LapTrace> _multiLapTraces = [];
+    private IReadOnlyList<TrackPoint> _fastestLapPoints = [];
+    private IReadOnlyList<LapRecord> _trackCompleteLaps = [];
+    private LapRecord? _fastestCompleteLap;
     private IReadOnlyList<LapHistogramBar> _lapHistogramBars = [];
     private readonly double?[] _liveSectorTimes = new double?[3];
     private double _currentLapStartedAtSeconds;
@@ -66,15 +102,18 @@ public partial class MainViewModel : ObservableObject
         DrivingEventDetector eventDetector,
         EvidenceRecommendationEngine recommendationEngine,
         SessionAnalysisEngine sessionAnalysisEngine,
+        LmuBroadcastTrackMapClient broadcastTrackMapClient,
         AppPreferencesStore preferencesStore)
     {
         _probe = probe;
         _importer = importer;
         _packages = packages;
         _repository = repository;
+        _roads = repository.Roads ?? new RoadCatalog(Path.Combine(repository.RootDirectory, "Tracks"));
         _eventDetector = eventDetector;
         _recommendationEngine = recommendationEngine;
         _sessionAnalysisEngine = sessionAnalysisEngine;
+        _broadcastTrackMapClient = broadcastTrackMapClient;
         _preferencesStore = preferencesStore;
         _preferences = _preferencesStore.Load();
         LocalizationManager.SetLanguage(_preferences.Language, notify: false);
@@ -83,40 +122,42 @@ public partial class MainViewModel : ObservableObject
             : _preferences.LmuInstallationPath;
         _connection = _connection with { InstallationPath = configuredInstallationPath };
         _isAxisPedalDisplay = _preferences.UseAxisPedalDisplay;
+        _useThreeDimensionalMaps = _preferences.UseThreeDimensionalMaps;
+        _useExternalRoads = _preferences.UseExternalRoads;
         Navigation =
         [
-            new("⌂", "首页", PageKind.Home),
-            new("◉", "实时采集", PageKind.Realtime),
-            new("∞", "多圈总览", PageKind.MultiLap),
-            new("▷", "单圈回放", PageKind.Replay),
-            new("⌘", "双圈对比", PageKind.Compare),
-            new("✣", "调教建议", PageKind.Setup),
-            new("▣", "记录库", PageKind.Library),
-            new("⚙", "设置", PageKind.Settings)
+            new("首页", PageKind.Home),
+            new("实时采集", PageKind.Realtime),
+            new("多圈总览", PageKind.MultiLap),
+            new("单圈回放", PageKind.Replay),
+            new("双圈对比", PageKind.Compare),
+            new("驾驶教练", PageKind.Coach),
+            new("调校建议", PageKind.Setup),
+            new("记录库", PageKind.Library),
+            new("设置", PageKind.Settings)
         ];
-        _replayTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, ReplayTick, Dispatcher.CurrentDispatcher);
         _connectionTimer = new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Background, ConnectionTick, Dispatcher.CurrentDispatcher);
         _connectionTimer.Start();
         NavigateCommand = new RelayCommand<PageKind>(page => CurrentPage = page);
-        ImportLatestCommand = new AsyncRelayCommand(ImportLatestAsync);
+        ImportLatestCommand = new AsyncRelayCommand(ImportLatestAsync, () => !IsRecording && !IsBusy);
         RecoverLatestCommand = new AsyncRelayCommand(RecoverLatestAsync, () => RecoverableSessionCount > 0 && !IsRecording && !IsBusy);
         StartRecordingCommand = new AsyncRelayCommand(StartRecordingAsync, () => CanStartRecording);
         EndRecordingCommand = new AsyncRelayCommand(EndRecordingAsync, () => CanEndRecording);
-        ToggleReplayCommand = new RelayCommand(ToggleReplay, () => CurrentSession is not null);
+        ToggleReplayCommand = new RelayCommand(ToggleReplay, CanControlPlayback);
         StepReplayCommand = new RelayCommand<string>(direction => StepReplay(int.TryParse(direction, out var value) ? value : 0),
-            _ => CurrentSession?.Samples.Count > 0);
-        SeekReplayCommand = new RelayCommand<string>(seconds => SeekReplay(double.TryParse(seconds, out var value) ? value : 0),
-            _ => ReplaySamples.Count > 1);
-        SetPlaybackRateCommand = new RelayCommand<string>(rate => PlaybackRate = double.TryParse(rate, out var value) ? value : 1,
-            _ => ReplaySamples.Count > 1);
+            _ => CanUseReplayControls() && CurrentSession?.Samples.Count > 0);
+        SeekReplayCommand = new RelayCommand<string>(seconds => SeekReplay(double.TryParse(seconds, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : 0),
+            _ => CanControlPlayback());
+        SetPlaybackRateCommand = new RelayCommand<string>(rate => PlaybackRate = double.TryParse(rate, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : 1,
+            _ => CanUseReplayControls() && ReplaySamples.Count > 1);
         JumpToEventCommand = new RelayCommand<string>(direction => JumpToEvent(int.TryParse(direction, out var value) ? value : 0),
-            _ => ReplayEvents.Count > 0);
-        SaveSessionCommand = new AsyncRelayCommand(SaveSessionAsync, () => CurrentSession is not null);
-        ExportDefaultCommand = new AsyncRelayCommand(ExportDefaultAsync, () => CurrentSession is not null);
-        DiscardCommand = new AsyncRelayCommand(DiscardAsync);
+            _ => CanUseReplayControls() && ReplayEvents.Count > 0);
+        SaveSessionCommand = new AsyncRelayCommand(SaveSessionAsync, () => CanReport && CurrentSession?.Samples.Count > 0);
+        ExportDefaultCommand = new AsyncRelayCommand(ExportDefaultAsync, () => CanReport && CurrentSession?.Samples.Count > 0);
+        DiscardCommand = new AsyncRelayCommand(DiscardAsync, () => !IsBusy && !IsRecording);
         SelectSettingsSectionCommand = new RelayCommand<string>(section => SettingsSection = section ?? "Connection");
         OpenStorageFolderCommand = new RelayCommand(OpenStorageFolder);
-        OpenSelectedSessionCommand = new AsyncRelayCommand(OpenSelectedSessionAsync, () => SelectedStoredSession is not null && !IsBusy);
+        OpenSelectedSessionCommand = new AsyncRelayCommand(OpenSelectedSessionAsync, () => SelectedStoredSession is not null && !IsBusy && !IsRecording);
         ExportSelectedSessionCommand = new AsyncRelayCommand(ExportSelectedSessionAsync, () => SelectedStoredSession is not null && !IsBusy);
         DeleteSelectedSessionCommand = new AsyncRelayCommand(DeleteSelectedSessionAsync, () => SelectedStoredSession is not null && !IsBusy);
         RefreshLibraryCommand = new AsyncRelayCommand(() => RefreshLibraryAsync(), () => !IsBusy);
@@ -152,11 +193,13 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private TelemetrySession? _currentSession;
     [ObservableProperty] private TelemetrySample? _currentSample;
     [ObservableProperty] private SetupSnapshot _setupSnapshot = new(1, "Unavailable", string.Empty, [], "等待数据");
-    [ObservableProperty] private bool _isBusy;
+    [ObservableProperty] private bool _isBusy = true;
     [ObservableProperty] private bool _isRecording;
     [ObservableProperty] private bool _isPlaying;
+    [ObservableProperty] private bool _isReplayScrubbing;
     [ObservableProperty] private bool _isEndModalVisible;
-    [ObservableProperty] private double _replayProgress;
+    private double _replayProgress;
+    [ObservableProperty] private int _cameraResetToken;
     [ObservableProperty] private double _playbackRate = 1;
     [ObservableProperty] private string _statusMessage = "正在初始化…";
     [ObservableProperty] private string _lastSavedPath = string.Empty;
@@ -167,6 +210,7 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private int _recoverableSessionCount;
     [ObservableProperty] private string _settingsSection = "Connection";
     [ObservableProperty] private bool _isAxisPedalDisplay;
+    [ObservableProperty] private bool _useThreeDimensionalMaps;
     [ObservableProperty] private LapComparisonResult _lapComparison = new(false, "等待完整圈", null, null, [], [], []);
     [ObservableProperty] private IReadOnlyList<CornerAnalysisResult> _cornerAnalyses = [];
     [ObservableProperty] private CornerAnalysisResult? _selectedCorner;
@@ -184,9 +228,23 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private ObservableCollection<string> _libraryVehicleFilters = ["全部车辆"];
     [ObservableProperty] private ObservableCollection<string> _librarySessionFilters = ["全部会话"];
 
+    public double ReplayProgress
+    {
+        get => _replayProgress;
+        set
+        {
+            if (!CanAcceptReplayProgressWrite(IsPlaying, IsReplayScrubbing, _isInternalReplayProgressUpdate)) return;
+            var normalized = Math.Clamp(double.IsFinite(value) ? value : 0, 0, 1);
+            if (SetProperty(ref _replayProgress, normalized)) OnReplayProgressChanged(normalized);
+        }
+    }
+
     public bool CanStartRecording => Connection.SharedMemoryAvailable && Connection.HeaderSupported && !IsRecording && !IsBusy;
     public bool CanEndRecording => IsRecording && !IsBusy;
-    public string TrackName => CurrentSession?.Metadata.TrackName ?? "等待 LMU";
+    private bool HasDifferentLayoutLabel => CurrentSession is { } s && ReferenceEquals(s.Track, _reviewBasis)
+        && LayoutRegistration.NameDiffers(s.Track, s.Metadata.TrackName);
+    public string TrackName => HasDifferentLayoutLabel ? CurrentSession!.Track.Name
+        : CurrentSession?.Metadata.TrackName ?? "等待 LMU";
     public string VehicleName => CurrentSession?.Metadata.VehicleName ?? "未识别车辆";
     public string SessionType => LocalizeSessionType(IsRecording
         ? _liveContext?.SessionType ?? CurrentSession?.Metadata.SessionType
@@ -200,59 +258,97 @@ public partial class MainViewModel : ObservableObject
     };
     public string ConnectionText => Connection.SharedMemoryAvailable ? "LMU 已连接" : Connection.ProcessDetected ? "LMU 已检测 / 等待接口" : "LMU 未运行";
     public string HeaderHashShort => string.IsNullOrEmpty(Connection.HeaderSha256) ? "--" : Connection.HeaderSha256[..Math.Min(16, Connection.HeaderSha256.Length)] + "…";
-    public IReadOnlyList<TrackPoint> TrackPoints => IsRecording ? _liveTrackPointsSnapshot : CurrentSession?.Track.CenterLine ?? [];
-    public IReadOnlyList<TrackPoint> RealtimeTrackPoints => IsRecording && _completedLiveTrackPoints.Count > 1
-        ? _completedLiveTrackPoints
+    private TrackDefinition? _reviewBasis;
+    private IReadOnlyList<TrackPoint> _reviewRoad = [];
+    public IReadOnlyList<TrackPoint> TrackPoints => IsRecording ? _liveTrackPointsSnapshot
+        : CurrentSession is null ? [] : ReferenceEquals(_reviewBasis, CurrentSession.Track)
+            ? _reviewRoad : CurrentSession.Track.CenterLine;
+    public IReadOnlyList<TrackPoint> HomeTrackPoints => IsRecording || ReplayTrackPoints.Count < 2 ? TrackPoints : ReplayTrackPoints;
+    public IReadOnlyList<TrackPoint> RealtimeRoadPoints => IsRecording
+        ? _completedLiveRoadPoints.Count > 1 ? _completedLiveRoadPoints : _liveOfficialTrack?.CenterLine ?? []
         : TrackPoints;
+    public IReadOnlyList<IReadOnlyList<TrackPoint>> PitLanePaths => IsRecording
+        ? _liveOfficialTrack?.PitLanePaths ?? []
+        : CurrentSession?.Track.PitLanePaths ?? [];
+    public string RealtimeRoadStatusText
+    {
+        get
+        {
+            var points = RealtimeRoadPoints;
+            if (points.Count < 2) return "等待赛道参考与车辆轨迹";
+            var left = points.Count(point => point.Surface?.LeftMeasured ?? point.LeftTrackEdgeMeters.HasValue);
+            var right = points.Count(point => point.Surface?.RightMeasured ?? point.RightTrackEdgeMeters.HasValue);
+            var curb = points.Count(point => point.HasLeftCurb || point.HasRightCurb);
+            var source = (IsRecording && _liveOfficialTrack is not null)
+                || (!IsRecording && CurrentSession?.Track.Source is TrackGeometrySource.OfficialAiw or TrackGeometrySource.OfficialGeometry)
+                ? "LMU 当前布局中心线" : "遥测道路参考";
+            var view = IsRecording ? _liveRoadView : ReviewView;
+            var detail = view?.External == true ? "外部几何已匹配" : view?.Contributors > 0
+                ? $"另有 {view.Contributors} 场补充" : "未观测宽度为估算";
+            return $"{source} {points.Count:N0} 点 · 已观测左/右边界 {left:N0}/{right:N0} 点 · 路肩接触 {curb:N0} 点 · {detail}";
+        }
+    }
+    public IReadOnlyList<TrackPoint> RealtimeTrackPoints => !IsRecording && ReplayTrackPoints.Count > 1
+        ? ReplayTrackPoints
+        : IsRecording
+            ? _completedLiveTrackPoints.Count > 1 ? _completedLiveTrackPoints : Array.Empty<TrackPoint>()
+            : TrackPoints;
+    public IReadOnlyList<TrackPoint> RealtimeCurrentTracePoints => IsRecording ? _liveCurrentTraceSnapshot : [];
+    public TrackPoint? RealtimeVehiclePoint => IsRecording && CurrentSample is { } sample
+        && sample.Quality.IsWorldPositionValid
+        && double.IsFinite(sample.WorldPosition.X)
+        && double.IsFinite(sample.WorldPosition.Y)
+        && double.IsFinite(sample.WorldPosition.Z)
+            ? BuildLivePathPoint(sample, _liveTrackPoints.LastOrDefault())
+            : null;
     public double RealtimeTrackProgress
     {
         get
         {
+            if (!IsRecording && ReplayTrackPoints.Count > 1) return ReplayProgress;
             if (CurrentSample is null) return 0;
             var trackLength = _liveContext?.TrackLengthMeters > 0
                 ? _liveContext.TrackLengthMeters
                 : Math.Max(1, RealtimeTrackPoints.Count > 0 ? RealtimeTrackPoints.Max(point => point.DistanceMeters) : 1);
-            return Math.Clamp(CurrentSample.LapDistanceMeters / trackLength, 0, 1);
+            var distance = TelemetryPathBuilder.HasReliableTrackCoordinate(CurrentSample)
+                ? CurrentSample.LapDistanceMeters
+                : _liveTrackPoints.LastOrDefault()?.DistanceMeters ?? 0;
+            return Math.Clamp(distance / trackLength, 0, 1);
         }
     }
     public IReadOnlyList<LapRecord> Laps => CurrentSession?.Laps ?? [];
     public IReadOnlyList<MultiLapRow> MultiLapRows => _multiLapRows;
     public IReadOnlyList<LapTrace> MultiLapTraces => _multiLapTraces;
+    public IReadOnlyList<TrackPoint> FastestLapPoints => _fastestLapPoints;
     public IReadOnlyList<LapHistogramBar> LapHistogramBars => _lapHistogramBars;
-    public int SelectedMultiLapNumber => SelectedMultiLapRow?.LapNumber ?? -1;
-    public IReadOnlyList<LapRecord> DashboardLaps => (IsRecording ? _liveLaps : Laps)
+    public int SelectedMultiLapTraceId => SelectedMultiLapRow?.TraceId ?? -1;
+    public double RealtimeFastestLapProgress
+    {
+        get
+        {
+            if (!IsRecording) return ReplayFastestLapProgress;
+            var fastest = FastestCompleteLap;
+            if (CurrentSample is null || fastest is null || fastest.LapTimeSeconds <= 0) return RealtimeTrackProgress;
+            var elapsed = Math.Max(0, CurrentSample.SessionElapsedSeconds - _currentLapStartedAtSeconds);
+            return Math.Clamp(elapsed / fastest.LapTimeSeconds, 0, 1);
+        }
+    }
+    public double ReplayFastestLapProgress => SynchronizedLapProgress(ReplayProgress,
+        SelectedReplayLap?.LapTimeSeconds, FastestCompleteLap?.LapTimeSeconds);
+    public double MultiLapFastestLapProgress => SynchronizedLapProgress(ReplayProgress,
+        SelectedMultiLapRow?.LapTimeSeconds, FastestCompleteLap?.LapTimeSeconds);
+    public IReadOnlyList<LapRecord> DashboardLaps => (_trackCompleteLaps.Count > 0 ? _trackCompleteLaps : OverviewLaps)
         .Where(lap => lap.IsComplete)
         .OrderBy(lap => lap.LapNumber)
         .TakeLast(8)
         .ToArray();
     public IReadOnlyList<DrivingEvent> Events => CurrentSession?.Events ?? [];
     public IReadOnlyList<Recommendation> Recommendations => CurrentSession?.Recommendations ?? [];
-    public Recommendation? PrimaryRecommendation => Recommendations.FirstOrDefault();
-    public Recommendation? PrimarySetupRecommendation => Recommendations.FirstOrDefault(item => item.Type == "Setup");
-    public string RecommendationHeadline => PrimaryRecommendation?.Title ?? "数据不足";
-    public string RecommendationCountText => $"{Recommendations.Count} 项";
-    public string RecommendationImpactText => PrimaryRecommendation?.SuggestedValue is { } value
-        ? $"{value:F3} {PrimaryRecommendation.Unit}"
-        : "--";
-    public string RecommendationScopeText => PrimaryRecommendation?.Scope ?? "等待完整圈";
-    public string RecommendationEvidenceText => PrimaryRecommendation is null
-        ? "需要至少 3 个相近条件下的完整有效圈"
-        : string.Join("\n", PrimaryRecommendation.Evidence);
-    public string RecommendationValidationText => PrimaryRecommendation is null
-        ? "数据不足时不会生成预测或调教建议。"
-        : $"置信度 {PrimaryRecommendation.Confidence:P0} · {string.Join("；", PrimaryRecommendation.ValidationSteps)}";
-    public string SetupRecommendationHeadline => PrimarySetupRecommendation?.Title ?? "等待至少 3 个完整有效圈";
-    public string SetupRecommendationEvidenceText => PrimarySetupRecommendation is null
-        ? "完成稳定的有效圈后，将根据重复出现的 ABS、TC 和车辆控制信号给出单变量验证建议。"
-        : string.Join("\n", PrimarySetupRecommendation.Evidence);
-    public string SetupRecommendationValidationText => PrimarySetupRecommendation is null
-        ? "不会在证据不足时猜测调教参数。"
-        : $"置信度 {PrimarySetupRecommendation.Confidence:P0} · {string.Join("；", PrimarySetupRecommendation.ValidationSteps)}";
     public string ComparisonCurrentLabel => LapComparison.CurrentLap is { } lap ? $"当前：圈 {lap.LapNumber} · {lap.LapTimeSeconds:F3}s" : "当前：不可用";
     public string ComparisonReferenceLabel => LapComparison.ReferenceLap is { } lap ? $"参考：圈 {lap.LapNumber} · {lap.LapTimeSeconds:F3}s" : "参考：不可用";
-    public IReadOnlyList<LapRecord> ComparisonLaps => CurrentSession?.Laps.Where(lap => lap.IsComplete).OrderBy(lap => lap.LapNumber).ToArray() ?? [];
-    public IReadOnlyList<TelemetrySample> ComparisonCurrentSamples => SamplesForComparisonLap(SelectedComparisonCurrentLap);
-    public IReadOnlyList<TelemetrySample> ComparisonReferenceSamples => SamplesForComparisonLap(SelectedComparisonReferenceLap);
+    public IReadOnlyList<LapRecord> ComparisonLaps => _trackCompleteLaps;
+    public IReadOnlyList<TelemetrySample> ComparisonCurrentSamples => _comparisonCurrentSamples;
+    public IReadOnlyList<TelemetrySample> ComparisonReferenceSamples => _comparisonReferenceSamples;
     public string LapDeltaText => LapComparison.IsAvailable ? $"{LapComparison.DeltaSeconds:+0.000;-0.000;0.000} s" : "--";
     public string Sector1DeltaText => LapComparison.Sectors.ElementAtOrDefault(0)?.DeltaText ?? "--";
     public string Sector2DeltaText => LapComparison.Sectors.ElementAtOrDefault(1)?.DeltaText ?? "--";
@@ -272,14 +368,6 @@ public partial class MainViewModel : ObservableObject
             return $"最大速度：{maximum:F0} km/h";
         }
     }
-    public string BrakePointDifferenceText => LapComparison.IsAvailable ? FormatDistanceDelta(FirstBrakeDistance(ComparisonCurrentSamples) - FirstBrakeDistance(ComparisonReferenceSamples)) : "--";
-    public string BrakePointDifferenceHint => LapComparison.IsAvailable ? DirectionHint(FirstBrakeDistance(ComparisonCurrentSamples) - FirstBrakeDistance(ComparisonReferenceSamples), "更晚", "更早") : "等待选择";
-    public string FullThrottleDifferenceText => LapComparison.IsAvailable ? $"{FullThrottleRatio(ComparisonCurrentSamples) - FullThrottleRatio(ComparisonReferenceSamples):+0.0%;-0.0%;0.0%}" : "--";
-    public string FullThrottleDifferenceHint => LapComparison.IsAvailable ? DirectionHint(FullThrottleRatio(ComparisonCurrentSamples) - FullThrottleRatio(ComparisonReferenceSamples), "更多", "更少") : "等待选择";
-    public string MinimumSpeedDifferenceText => LapComparison.IsAvailable ? FormatSpeedDelta(MinimumSpeed(ComparisonCurrentSamples) - MinimumSpeed(ComparisonReferenceSamples)) : "--";
-    public string MinimumSpeedDifferenceHint => LapComparison.IsAvailable ? DirectionHint(MinimumSpeed(ComparisonCurrentSamples) - MinimumSpeed(ComparisonReferenceSamples), "更快", "更慢") : "等待选择";
-    public string ExitSpeedDifferenceText => LapComparison.IsAvailable ? FormatSpeedDelta(ExitSpeed(ComparisonCurrentSamples) - ExitSpeed(ComparisonReferenceSamples)) : "--";
-    public string ExitSpeedDifferenceHint => LapComparison.IsAvailable ? DirectionHint(ExitSpeed(ComparisonCurrentSamples) - ExitSpeed(ComparisonReferenceSamples), "更快", "更慢") : "等待选择";
     public IReadOnlyList<TrackPoint> ComparisonCurrentPoints => LapComparison.CurrentPoints;
     public IReadOnlyList<TrackPoint> ComparisonReferencePoints => LapComparison.ReferencePoints;
     public IReadOnlyList<TrackPoint> SelectedCornerTrackPoints => SelectedCorner?.TrackPoints ?? [];
@@ -319,6 +407,14 @@ public partial class MainViewModel : ObservableObject
             if (value) IsAxisPedalDisplay = false;
         }
     }
+    public bool UseTwoDimensionalMaps
+    {
+        get => !UseThreeDimensionalMaps;
+        set
+        {
+            if (value) UseThreeDimensionalMaps = false;
+        }
+    }
     public IReadOnlyList<TelemetrySample> PedalTraceSamples => IsRecording ? _livePedalTraceSnapshot : ReplaySamples;
     public string FilteredStoredSessionCountText => $"共 {FilteredStoredSessions.Count} 个会话";
     public IReadOnlyList<string> LibraryTimeFilters { get; } = ["全部时间", "最近 7 天", "最近 30 天"];
@@ -326,21 +422,22 @@ public partial class MainViewModel : ObservableObject
     public string StoragePath => _repository.RootDirectory;
     public int StoredSessionCount => _repository.GetStorageStatistics().Count;
     public string StorageSizeText => FormatBytes(_repository.GetStorageStatistics().Bytes);
-    public string AppVersionText => Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.1.0";
+    public string AppVersionText => Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
+        .InformationalVersion.Split('+')[0] ?? Assembly.GetExecutingAssembly().GetName().Version!.ToString(3);
     public double RealtimeTrackPanelRatio => Math.Clamp(_preferences.RealtimeTrackPanelRatio, 0.28, 0.72);
     public double ReplayTrackPanelRatio => Math.Clamp(_preferences.ReplayTrackPanelRatio, 0.28, 0.72);
     public int SampleCount => IsRecording ? _liveSamples.Count : CurrentSession?.Samples.Count ?? 0;
     private IReadOnlyList<LapRecord> OverviewLaps => IsRecording ? _liveLaps : CurrentSession?.Laps ?? [];
-    public int CompleteLapCount => OverviewLaps.Count(lap => lap.IsComplete);
-    public int ValidCompleteLapCount => OverviewLaps.Count(lap => lap.IsComplete && lap.IsValid);
+    private LapRecord? FastestCompleteLap => _fastestCompleteLap;
+    public int CompleteLapCount => _trackCompleteLaps.Count;
+    public int ValidCompleteLapCount => _trackCompleteLaps.Count(lap => lap.IsValid);
     public int TotalOverviewLapCount => OverviewLaps.Count;
-    public string BestLapTimeText => OverviewLaps.Where(lap => lap.IsComplete && lap.IsValid)
-        .OrderBy(lap => lap.LapTimeSeconds).FirstOrDefault() is { } best ? FormatTime(best.LapTimeSeconds) : "--:--.---";
+    public string BestLapTimeText => FastestCompleteLap is { } best ? FormatTime(best.LapTimeSeconds) : "--:--.---";
     public string AverageLapTimeText
     {
         get
         {
-            var laps = OverviewLaps.Where(lap => lap.IsComplete && lap.IsValid).ToArray();
+            var laps = _trackCompleteLaps.Where(lap => lap.IsValid).ToArray();
             return laps.Length == 0 ? "--:--.---" : FormatTime(laps.Average(lap => lap.LapTimeSeconds));
         }
     }
@@ -368,25 +465,51 @@ public partial class MainViewModel : ObservableObject
     {
         get
         {
-            var times = OverviewLaps.Where(lap => lap.IsComplete && lap.IsValid).Select(lap => lap.LapTimeSeconds).ToArray();
+            var times = _trackCompleteLaps.Where(lap => lap.IsValid).Select(lap => lap.LapTimeSeconds).ToArray();
             return times.Length < 2 ? "需要至少 2 个有效圈" : $"最快与最慢相差 {times.Max() - times.Min():F3} s";
         }
     }
-    public string TrackQualityText => CompleteLapCount > 0 ? "单圈实测" : "片段";
+    public string TrackQualityText => RoadSourceLabel ?? OriginalTrackQuality;
+    private string OriginalTrackQuality => HasDifferentLayoutLabel ? "布局已按完整圈匹配 · 与记录标签不同"
+        : CurrentSession?.Track.Source switch
+    {
+        TrackGeometrySource.OfficialAiw => "官方 AIW 赛道几何",
+        TrackGeometrySource.OfficialGeometry => "LMU 当前布局中心参考",
+        _ => HasRecordedRoadReference
+            ? "LMU 道路参考"
+            : CompleteLapCount > 0 ? "旧记录 · 多圈估算" : "片段估算"
+    };
+    public string TrackDataStatusText => RoadSourceLabel is { } label
+        ? $"{label} · {OriginalTrackQuality}。{ReviewView?.Diagnostic}" : OriginalTrackStatus;
+    private string OriginalTrackStatus => CurrentSession is null
+        ? "等待赛道数据"
+        : HasDifferentLayoutLabel ? $"记录标签为 {CurrentSession.Metadata.TrackName}，完整圈轨迹匹配 {TrackName}。"
+        : CurrentSession.Track.Source is TrackGeometrySource.OfficialAiw
+            ? "道路与路肩来自官方赛道几何"
+            : CurrentSession.Track.Source is TrackGeometrySource.OfficialGeometry
+                ? "中心线来自 LMU 当前布局；道路宽度与路肩仅采用本次遥测观测"
+            : HasRecordedRoadReference
+                ? CurrentSession.Track.CenterLine.Any(point => point.HasLeftCurb || point.HasRightCurb)
+                    ? "道路已按 LMU 横向参考校正；路肩为本次真实接触观测"
+                    : "道路已按 LMU 横向参考校正；本次未观测到路肩接触"
+                : "旧记录未采集道路边界与路肩；道路仅为多圈估算，路肩无法恢复";
+    public string TrackDataDiagnostic => $"{CurrentSession?.Track.Diagnostic ?? "等待赛道数据"} {ReviewView?.Diagnostic}".Trim();
     public string ReplayLapText => CurrentSample is null ? "等待遥测" : SelectedReplayLap is { } lap
         ? $"圈 {lap.LapNumber} · {FormatTime(CurrentSample.SessionElapsedSeconds - lap.StartedAtSeconds)} / {FormatTime(lap.LapTimeSeconds)}"
         : $"圈 {CurrentSample.LapNumber} · {FormatTime(CurrentSample.SessionElapsedSeconds)}";
     public string ReplayAvailabilityText => CompleteLapCount > 0 ? $"{CompleteLapCount} 个完整圈可回放" : "仅可回放采集片段";
-    public IReadOnlyList<LapRecord> ReplayableLaps => CurrentSession?.Laps.Where(lap => lap.IsComplete).ToArray() ?? [];
+    private bool HasRecordedRoadReference => CurrentSession?.Track.CenterLine.Any(point =>
+        point.PathLateralMeters is { } lateral && double.IsFinite(lateral)) == true;
+    public IReadOnlyList<LapRecord> ReplayableLaps => _trackCompleteLaps;
     public IReadOnlyList<TelemetrySample> ReplaySamples => _replaySamples;
     public IReadOnlyList<TrackPoint> ReplayTrackPoints => _replayTrackPoints;
     public IReadOnlyList<DrivingEvent> ReplayEvents => _replayEvents;
-    public IReadOnlyList<ReplayEventRow> ReplayEventRows => _replayEvents.Select((item, index) => new ReplayEventRow(
-        FormatTime(Math.Max(0, item.SessionElapsedSeconds - (SelectedReplayLap?.StartedAtSeconds ?? 0))),
+    public IReadOnlyList<ReplayEventRow> ReplayEventRows => _replayEvents.Select(item => new ReplayEventRow(
+        FormatTime(Math.Max(0, item.SessionElapsedSeconds - (SelectedReplayLap?.Timing?.StartSeconds ?? SelectedReplayLap?.StartedAtSeconds ?? 0))),
         EventDisplayName(item.Type),
-        $"T{index + 1}",
+        item.LapDistanceMeters >= 0 ? $"{item.LapDistanceMeters:F1} m" : "—",
         EventValueText(item),
-        EventAccent(item.Type))).ToArray();
+        EventAccent(item.Type), item.SessionElapsedSeconds)).ToArray();
     public string DurationText
     {
         get
@@ -450,7 +573,7 @@ public partial class MainViewModel : ObservableObject
             var valid = laps.Where(lap => lap.IsComplete && lap.IsValid).ToArray();
             if (valid.Length == 0) return "--";
             var displayed = IsRecording ? valid.LastOrDefault() : SelectedReplayLap;
-            if (displayed is null || !displayed.IsComplete) return "--";
+            if (displayed is null || !displayed.IsComplete || !displayed.IsValid) return "--";
             var delta = displayed.LapTimeSeconds - valid.Min(lap => lap.LapTimeSeconds);
             return $"{delta:+0.000;-0.000;0.000}";
         }
@@ -493,8 +616,9 @@ public partial class MainViewModel : ObservableObject
         ? $"{CurrentSample.FuelLiters / _fuelPerLap:F0} 圈"
         : "-- 圈";
     public string LapDistanceText => $"{CurrentSample?.LapDistanceMeters ?? 0:F1} m";
-    public string CurrentLapText => CurrentSample is null ? "--" : CurrentSample.LapNumber.ToString();
-    public string CurrentTireText => ResolveTireText(CurrentSample);
+    public string CurrentLapText => CurrentPage == PageKind.Coach ? CoachCurrentLap?.LapNumber.ToString() ?? "--" : CurrentPage == PageKind.Compare
+        ? SelectedComparisonCurrentLap?.LapNumber.ToString() ?? "--" : CurrentSample?.LapNumber.ToString() ?? "--";
+    public string CurrentTireText => ResolveTireText(CurrentSample, SetupSnapshot);
     public string CurrentTireAccent => ResolveTireAccent(CurrentSample);
     public string CurrentWeatherText => WeatherText(CurrentSample?.Environment, CurrentSession?.Metadata.WeatherConditions);
     public string WeatherIconText => WeatherIcon(CurrentSample?.Environment, CurrentSession?.Metadata.WeatherConditions);
@@ -505,12 +629,18 @@ public partial class MainViewModel : ObservableObject
     public string AmbientText => CurrentSample is null ? "--°C" : $"{CurrentSample.Environment.AmbientTemperatureCelsius:F1}°C";
     public string TrackTemperatureText => $"{CurrentSample?.Environment.TrackTemperatureCelsius ?? 0:F1}°C";
     public string PlaybackRateText => $"{PlaybackRate:0.##}x";
-    public string ReplayElapsedText => CurrentSample is null || ReplaySamples.Count == 0
+    public string ReplayElapsedText => ReplaySamples.Count == 0
         ? "--:--.---"
-        : FormatTime(CurrentSample.SessionElapsedSeconds - ReplaySamples[0].SessionElapsedSeconds);
+        : FormatTime(ReplayProgress * (SelectedReplayLap?.LapTimeSeconds ?? ReplayDurationSeconds));
     public string ReplayTotalText => ReplaySamples.Count < 2
         ? "--:--.---"
-        : FormatTime(ReplaySamples[^1].SessionElapsedSeconds - ReplaySamples[0].SessionElapsedSeconds);
+        : FormatTime(SelectedReplayLap?.LapTimeSeconds ?? ReplayDurationSeconds);
+    public string ComparisonReplayElapsedText => SelectedComparisonCurrentLap is { LapTimeSeconds: > 0 } lap
+        ? FormatTime(ReplayProgress * lap.LapTimeSeconds)
+        : "--:--.---";
+    public string ComparisonReplayTotalText => SelectedComparisonCurrentLap is { LapTimeSeconds: > 0 } lap
+        ? FormatTime(lap.LapTimeSeconds)
+        : "--:--.---";
     public double ReplayStartSeconds => ReplaySamples.Count > 0 ? ReplaySamples[0].SessionElapsedSeconds : 0;
     public double ReplayDurationSeconds => ReplaySamples.Count > 1 ? Math.Max(0, ReplaySamples[^1].SessionElapsedSeconds - ReplaySamples[0].SessionElapsedSeconds) : 0;
     public string Sector1TimeText => SectorTimeText(0);
@@ -518,39 +648,44 @@ public partial class MainViewModel : ObservableObject
     public string Sector3TimeText => SectorTimeText(2);
     public string CompletenessText => CurrentSession?.Metadata.CompletenessDiagnostic ?? "等待导入或实时采集";
     public string ImportSummary => CurrentSession is null ? "尚无遥测" : $"{SampleCount:N0} 样本 · {DurationText} · {CurrentSession.Track.CenterLine.Count:N0} 轨迹点";
-    public string SamplingRateText => IsRecording || CurrentSession?.Metadata.DataSource == TelemetryDataSource.LmuSharedMemory
-        ? "50 Hz 实时"
-        : CurrentSession?.Metadata.DataSource == TelemetryDataSource.LmuNativeDuckDb
-            ? "100 Hz 文件"
-            : "--";
+    public string SamplingRateText => _cadence.RateHz > 0 ? $"{_cadence.RateHz:F1} Hz 实测" : "--";
 
-    public async Task InitializeAsync()
+    public async Task InitializeAsync(string? initialSession = null)
     {
+        _isInitializing = true;
         IsBusy = true;
         try
         {
             Connection = _probe.Probe(Connection.InstallationPath);
             StatusMessage = Connection.Diagnostic;
-            if (!Connection.SharedMemoryAvailable)
-            {
-                await ImportLatestAsync();
-            }
-            await RefreshLibraryAsync();
-            var latestSaved = await _repository.OpenLatestAsync();
+            await Task.Run(_roads.ScanSources);
+            if (!IsCapturingScreenshots) StartRoadMonitor();
+            var (latestSaved, savedPath) = !string.IsNullOrEmpty(initialSession)
+                ? (await _packages.OpenAsync(initialSession), initialSession)
+                : await _repository.OpenLatestWithPathAsync();
             if (latestSaved is not null)
             {
-                LoadSession(latestSaved);
-                StatusMessage = $"已自动打开最近记录：{latestSaved.Metadata.TrackName}，{latestSaved.Laps.Count(lap => lap.IsComplete)} 个完整圈。";
+                await LoadSessionAsync(latestSaved, savedPath);
+                if (IsCapturingScreenshots && !string.IsNullOrEmpty(initialSession)) return;
+                StatusMessage = $"已打开 {TrackName}，{ValidCompleteLapCount} 个有效完整圈。";
             }
+            else if (!Connection.SharedMemoryAvailable) await ImportLatestAsync();
             RefreshRecoverableSessions();
+            // The latest session is ready for review before the rest of the library is indexed.
+            IsBusy = false;
+            _isInitializing = false;
+            RefreshCommands();
+            await RefreshLibraryAsync();
         }
         catch (Exception exception)
         {
             Log.Error(exception, "ApexTrace initialization failed");
+            if (IsCapturingScreenshots) throw;
             StatusMessage = $"初始化失败：{exception.Message}";
         }
         finally
         {
+            _isInitializing = false;
             IsBusy = false;
             RefreshCommands();
         }
@@ -558,16 +693,17 @@ public partial class MainViewModel : ObservableObject
 
     public async Task ImportPathAsync(string path)
     {
+        if (IsRecording) return;
         IsBusy = true;
         StatusMessage = "正在只读导入 LMU 原生 DuckDB…";
         try
         {
             var session = await _importer.ImportAsync(path);
-            var detectedEvents = _eventDetector.Detect(session.Samples);
-            session = session with { Events = detectedEvents };
-            session = session with { Recommendations = _recommendationEngine.Analyze(session) };
-            LoadSession(session);
-            StatusMessage = $"已导入真实 LMU 数据：{session.Samples.Count:N0} 样本。{session.Metadata.CompletenessDiagnostic}";
+            await LoadSessionAsync(session);
+            var nativeTableCount = session.NativeTelemetry?.Tables.Count(table =>
+                !table.Name.Equals("metadata", StringComparison.OrdinalIgnoreCase)) ?? 0;
+            var nativeRowCount = session.NativeTelemetry?.Tables.Sum(table => (long)table.RowCount) ?? 0;
+            StatusMessage = $"已导入 LMU 遥测：{session.Samples.Count:N0} 个对齐样本；完整保留 {nativeTableCount} 个原生通道/事件表、{nativeRowCount:N0} 行。{session.Metadata.CompletenessDiagnostic}";
         }
         catch (Exception exception)
         {
@@ -583,13 +719,14 @@ public partial class MainViewModel : ObservableObject
 
     public async Task ExportToAsync(string path)
     {
-        if (CurrentSession is null) return;
+        if (!CanReport || CurrentSession is null) return;
         IsBusy = true;
         try
         {
-            LastSavedPath = await _packages.ExportAsync(CurrentSession, path);
+            LastSavedPath = await _packages.ExportComparisonAsync(CurrentSession, path, LapComparison, CornerAnalyses,
+                practice: Practice, garage: Diagnosis.Garage);
             StatusMessage = $"已导出：{LastSavedPath}";
-            IsEndModalVisible = false;
+            if (IsEndModalVisible) CloseReview();
         }
         finally
         {
@@ -634,7 +771,7 @@ public partial class MainViewModel : ObservableObject
             var track = GpsTrackReconstructor.FromSamples(metadata.TrackName, samples, completeLaps > 0);
             var events = _eventDetector.Detect(samples);
             var session = new TelemetrySession(1, metadata, samples, laps, track, events, []);
-            LoadSession(session with { Recommendations = _recommendationEngine.Analyze(session) });
+            await LoadSessionAsync(session);
             StatusMessage = $"已恢复：{diagnostic}";
         }
         catch (Exception exception)
@@ -668,14 +805,22 @@ public partial class MainViewModel : ObservableObject
             while (_liveSamples.TryDequeue(out _)) { }
             _liveTrackPoints.Clear();
             _liveTrackPointsSnapshot = [];
+            _liveCurrentTraceSnapshot = [];
             _livePedalTraceSamples.Clear();
             _livePedalTraceSamples.Add(initialSample);
             _livePedalTraceSnapshot = _livePedalTraceSamples.ToArray();
             _completedLiveTrackPoints = [];
+            _completedLiveRoadPoints = [];
+            _liveRoadView = null;
+            _liveOfficialTrack = null;
             _liveLaps = [];
+            UpdateRate(default);
             _multiLapRows = [];
             _multiLapTraces = [];
+            _fastestLapPoints = [];
             _lapHistogramBars = [];
+            _comparisonCurrentSamples = [];
+            _comparisonReferenceSamples = [];
             SelectedMultiLapRow = null;
             Array.Clear(_liveSectorTimes);
             _fuelPerLap = 0;
@@ -685,45 +830,93 @@ public partial class MainViewModel : ObservableObject
             _currentLapStartedAtSeconds = _liveContext.LapStartElapsedSeconds > 0
                 ? _liveContext.LapStartElapsedSeconds
                 : initialSample.SessionElapsedSeconds;
-            _lastLiveSampleAtUtc = DateTimeOffset.UtcNow;
+            Interlocked.Exchange(ref _lastLiveTimestamp, Stopwatch.GetTimestamp());
             CurrentSample = initialSample;
             _recordingCancellation = new CancellationTokenSource();
             _recorder = new SessionRecorder();
             var metadata = CreateLiveMetadata(_liveContext, initialSample.CapturedAtUtc, initialSample.CapturedAtUtc,
                 false, "实时记录尚未结束");
-            CurrentSession = new TelemetrySession(1, metadata, [], [],
-                new TrackDefinition(1, metadata.TrackName, "runtime", TrackGeometrySource.RuntimeReconstructionPartial,
-                    null, string.Empty, [], "正在从 LMU_Data 重建赛道轨迹。"), [], []);
+            var initialTrack = new TrackDefinition(1, metadata.TrackName, "runtime", TrackGeometrySource.RuntimeReconstructionPartial,
+                    null, string.Empty, [], "正在从 LMU_Data 重建赛道轨迹。");
+            CurrentSession = new TelemetrySession(1, metadata, [], [], initialTrack, [], []);
+            _trackCompleteLaps = [];
+            _suppressComparisonSelection = true;
+            SelectedComparisonCurrentLap = SelectedComparisonReferenceLap = null;
+            _suppressComparisonSelection = false;
+            SelectedReplayLap = null;
+            LapComparison = new(false, "等待采集结束", null, null, [], [], []);
+            RefreshCorners([]);
+            SetupSnapshot = new(1, "LMU_Data", string.Empty, [], "等待采集结束");
+            PublishSetup(EmptyDiagnosis, []);
+            _runs = [];
+            _runNotes = [];
+            ShowRuns();
+            PublishPractice(PracticeReview.Empty);
             await _recorder.StartAsync(TempRoot, metadata, _recordingCancellation.Token);
             IsRecording = true;
             CurrentPage = PageKind.Realtime;
-            StatusMessage = $"正在通过只读 LMU_Data 采集：{metadata.TrackName} / {metadata.VehicleName}";
+            StatusMessage = $"正在通过只读 LMU_Data 采集 {metadata.TrackName} / {metadata.VehicleName}，同时读取赛道布局。";
 
             var captureReader = reader;
+            var recorder = _recorder;
+            var token = _recordingCancellation.Token;
             reader = null;
             _captureTask = Task.Run(async () =>
             {
-                long receivedCount = 0;
+                var uiClock = Stopwatch.StartNew();
+                Task uiFrame = Task.CompletedTask, lapRefresh = Task.CompletedTask;
+                var cadence = new TelemetryCadence().Add(initialSample.SessionElapsedSeconds);
+                var publishAfter = 0L;
+                var nextTrace = 0L;
+                var nextScene = 0L;
+                var refreshLapAfter = long.MaxValue;
                 try
                 {
-                    await using (captureReader)
-                    await foreach (var sample in captureReader.ReadAllAsync(_recordingCancellation.Token))
+                    await using var ownedReader = captureReader;
+                    _liveSamples.Enqueue(initialSample);
+                    await recorder.EnqueueAsync(initialSample);
+                    bool first = true;
+                    await foreach (var sample in ownedReader.ReadAllAsync(token))
                     {
-                        receivedCount++;
-                        _liveSamples.Enqueue(sample);
-                        _liveContext = captureReader.CurrentContext ?? _liveContext;
-                        _lastLiveSampleAtUtc = DateTimeOffset.UtcNow;
-                        await _recorder.EnqueueAsync(sample, _recordingCancellation.Token);
-                        // Keep capture at the source rate, but commit one coherent UI frame at 10 Hz.
-                        // Scheduling below Render priority prevents telemetry updates from interrupting
-                        // an in-progress WPF/Skia paint, which otherwise appears as panel flicker.
-                        if (receivedCount % 5 == 0)
+                        if (first)
                         {
-                            await App.Current.Dispatcher.InvokeAsync(() =>
+                            first = false;
+                            if (sample.SessionElapsedSeconds == initialSample.SessionElapsedSeconds &&
+                                sample.LapNumber == initialSample.LapNumber) continue;
+                        }
+                        _liveSamples.Enqueue(sample);
+                        var context = _liveContext = ownedReader.CurrentContext ?? _liveContext;
+                        Interlocked.Exchange(ref _lastLiveTimestamp, Stopwatch.GetTimestamp());
+                        // Stopping the reader drains frames already accepted by its producer.
+                        // Do not cancel writes of those frames along with the polling loop.
+                        await recorder.EnqueueAsync(sample);
+                        cadence = cadence.Add(sample.SessionElapsedSeconds);
+                        // Never stall the next LMU read on a mesh rebuild. Only one UI frame can
+                        // be outstanding. The recorder above always receives every captured sample.
+                        var now = uiClock.ElapsedMilliseconds;
+                        if (now >= publishAfter && uiFrame.IsCompleted)
+                        {
+                            if (uiFrame.IsFaulted) Log.Warning(uiFrame.Exception, "Live dashboard update failed");
+                            var metrics = cadence;
+                            publishAfter = now + 100;
+                            uiFrame = App.Current.Dispatcher.InvokeAsync(() =>
                             {
+                                if (token.IsCancellationRequested || !IsRecording) return;
                                 if (_liveTrackLapNumber != sample.LapNumber)
                                 {
-                                    CompleteLiveLap(sample);
+                                    CompleteLiveLap(sample, context);
+                                    refreshLapAfter = now + 500;
+                                }
+                                if (now >= refreshLapAfter && lapRefresh.IsCompleted)
+                                {
+                                    refreshLapAfter = long.MaxValue;
+                                    lapRefresh = RefreshCompletedLiveLapsAsync(context, token);
+                                }
+                                var publishScene = now >= nextScene;
+                                if (publishScene)
+                                {
+                                    nextScene = now + 1000;
+                                    UpdateRate(metrics);
                                 }
                                 if (_livePedalTraceSamples.Count > 0 && _livePedalTraceSamples[^1].LapNumber != sample.LapNumber)
                                 {
@@ -736,13 +929,29 @@ public partial class MainViewModel : ObservableObject
                                 }
                                 _livePedalTraceSnapshot = _livePedalTraceSamples.ToArray();
                                 CurrentSample = sample;
-                                if (receivedCount % 10 == 0 && sample.Quality.IsWorldPositionValid && sample.LapDistanceMeters >= 0)
+                                if (sample.Quality.IsWorldPositionValid
+                                    && double.IsFinite(sample.WorldPosition.X)
+                                    && double.IsFinite(sample.WorldPosition.Y)
+                                    && double.IsFinite(sample.WorldPosition.Z))
                                 {
-                                    _liveTrackPoints.Add(new TrackPoint(sample.LapDistanceMeters,
-                                        sample.WorldPosition.X, -sample.WorldPosition.Z, sample.WorldPosition.Y));
-                                    _liveTrackPointsSnapshot = _liveTrackPoints.ToArray();
-                                    OnPropertyChanged(nameof(TrackPoints));
-                                    OnPropertyChanged(nameof(RealtimeTrackPoints));
+                                    _liveTrackPoints.Add(BuildLivePathPoint(sample, _liveTrackPoints.LastOrDefault()));
+                                    if (now >= nextTrace)
+                                    {
+                                        nextTrace = now + 500;
+                                        _liveCurrentTraceSnapshot = _liveTrackPoints.ToArray();
+                                        OnPropertyChanged(nameof(RealtimeCurrentTracePoints));
+                                    }
+                                    // Preserve the 10 Hz geometry samples, but publish a new immutable
+                                    // scene snapshot only once per second so 3-D mesh rebuilding cannot
+                                    // compete with the live dashboard and camera updates.
+                                    if (publishScene)
+                                    {
+                                        _liveTrackPointsSnapshot = _liveTrackPoints.ToArray();
+                                        OnPropertyChanged(nameof(TrackPoints));
+                                        OnPropertyChanged(nameof(HomeTrackPoints));
+                                        OnPropertyChanged(nameof(RealtimeRoadPoints));
+                                        OnPropertyChanged(nameof(RealtimeTrackPoints));
+                                    }
                                 }
                                 OnPropertyChanged(nameof(PedalTraceSamples));
                                 OnPropertyChanged(nameof(SampleCount));
@@ -752,11 +961,11 @@ public partial class MainViewModel : ObservableObject
                                 {
                                     StatusMessage = $"正在通过只读 LMU_Data 采集：{_liveContext?.TrackName} / {_liveContext?.VehicleName}";
                                 }
-                            }, DispatcherPriority.Background);
+                            }, DispatcherPriority.Background).Task;
                         }
                     }
                 }
-                catch (OperationCanceledException) when (_recordingCancellation.IsCancellationRequested) { }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
                 catch (Exception exception)
                 {
                     _captureException = exception;
@@ -765,6 +974,7 @@ public partial class MainViewModel : ObservableObject
                         StatusMessage = $"实时采集发生错误：{exception.Message}。请结束记录以保存已采集数据。");
                 }
             });
+            _ = RequestLiveLayoutAsync(_liveContext, token);
             IsBusy = false;
             RefreshAll();
         }
@@ -797,28 +1007,33 @@ public partial class MainViewModel : ObservableObject
             if (samples.Length > 0)
             {
                 var now = DateTimeOffset.UtcNow;
-                var laps = TelemetryLapBuilder.Build(samples);
+                var (laps, observedRate, missingRate, observedTrack) = await Task.Run(() =>
+                {
+                    var records = TelemetryLapBuilder.Build(samples);
+                    return (records, TelemetryCadence.Measure(samples).RateHz, CalculateMissingRate(samples),
+                        GpsTrackReconstructor.FromSamples(_liveContext?.TrackName ?? "Unknown track", samples,
+                            records.Any(l => l.IsComplete)));
+                });
                 var completeLaps = laps.Count(lap => lap.IsComplete);
                 var validLaps = laps.Count(lap => lap.IsComplete && lap.IsValid);
-                var observedRate = CalculateObservedRate(samples);
-                var missingRate = CalculateMissingRate(samples, 50);
                 var diagnostic = $"实时记录完成：{samples.Length:N0} 个样本，平均 {observedRate:F1} Hz，估算缺失率 {missingRate:P3}；{completeLaps} 个完整圈，其中 {validLaps} 个有效；首尾采集片段保守标记为不完整。";
                 if (_captureException is not null) diagnostic += $" 采集提前结束：{_captureException.Message}";
                 var metadata = CreateLiveMetadata(_liveContext, samples[0].CapturedAtUtc, now, completeLaps > 0, diagnostic,
                     CurrentSession?.Metadata.SessionId);
-                var track = GpsTrackReconstructor.FromSamples(metadata.TrackName, samples, completeLaps > 0);
-                var detectedEvents = _eventDetector.Detect(samples);
-                var session = new TelemetrySession(1, metadata, samples, laps, track, detectedEvents, []);
-                LoadSession(session with { Recommendations = _recommendationEngine.Analyze(session) });
-                if (CurrentSession is not null)
-                {
-                    LastSavedPath = await _repository.SaveAsync(CurrentSession);
-                    await RefreshLibraryAsync(LastSavedPath);
-                }
-                StatusMessage = $"{diagnostic} 已生成 {CurrentSession?.Recommendations.Count ?? 0} 条有证据建议，并自动保存到记录库。";
+                _liveOfficialTrack ??= await _broadcastTrackMapClient.TryReadCurrentLayoutAsync(
+                    metadata.TrackName, _liveContext?.TrackLengthMeters ?? 0);
+                var track = _liveOfficialTrack is null
+                    ? observedTrack
+                    : LmuBroadcastTrackMapClient.FuseObservedRoadDetails(_liveOfficialTrack, observedTrack);
+                await LoadSessionAsync(new TelemetrySession(1, metadata, samples, laps, track, [], []));
+                // FinishAsync has flushed the draft. Only confirmed saves enter the library.
+                LastSavedPath = string.Empty;
+                StatusMessage = $"{diagnostic} {Diagnosis.Summary}";
             }
             else StatusMessage = "记录结束，但未收到新的 LMU 遥测样本。";
-            IsEndModalVisible = true;
+            ReviewError = "";
+            IsEndModalVisible = samples.Length > 0;
+            if (samples.Length == 0) CloseReview();
         }
         catch (Exception exception)
         {
@@ -834,31 +1049,44 @@ public partial class MainViewModel : ObservableObject
 
     private void ToggleReplay()
     {
+        if (!CanControlPlayback())
+        {
+            IsPlaying = false;
+            return;
+        }
         IsPlaying = !IsPlaying;
         if (IsPlaying)
         {
-            _lastReplayTickTimestamp = Stopwatch.GetTimestamp();
-            _replayTimer.Start();
+            AnchorReplayClock(ReplayProgress);
+            _lastReplayTelemetryTimestamp = 0;
+            StartReplayClock();
         }
         else
         {
-            _replayTimer.Stop();
+            StopReplayClock();
             _lastReplayTickTimestamp = 0;
+            RefreshPlaybackSample(ReplayProgress);
         }
     }
 
     private void StepReplay(int direction)
     {
         if (ReplaySamples.Count <= 1) return;
-        ReplayProgress = Math.Clamp(ReplayProgress + direction / (double)(ReplaySamples.Count - 1), 0, 1);
+        SetReplayProgress(ReplayProgress + direction / (double)(ReplaySamples.Count - 1));
     }
 
     private void SeekReplay(double seconds)
     {
-        if (ReplaySamples.Count <= 1) return;
-        var duration = ReplaySamples[^1].SessionElapsedSeconds - ReplaySamples[0].SessionElapsedSeconds;
+        var duration = ActivePlaybackDurationSeconds();
         if (duration <= 0) return;
-        ReplayProgress = Math.Clamp(ReplayProgress + seconds / duration, 0, 1);
+        SetReplayProgress(ReplayProgress + seconds / duration);
+    }
+
+    public void SeekReplayEvent(ReplayEventRow row)
+    {
+        if (ReplayDurationSeconds <= 0) return;
+        if (IsPlaying) ToggleReplay();
+        SetReplayProgress((row.SessionElapsedSeconds - ReplayStartSeconds) / ReplayDurationSeconds);
     }
 
     private void JumpToEvent(int direction)
@@ -872,53 +1100,339 @@ public partial class MainViewModel : ObservableObject
             ? ReplayEvents.LastOrDefault(item => item.SessionElapsedSeconds < currentTime - 0.01)
             : ReplayEvents.FirstOrDefault(item => item.SessionElapsedSeconds > currentTime + 0.01);
         if (target is null) return;
-        ReplayProgress = Math.Clamp((target.SessionElapsedSeconds - start) / duration, 0, 1);
+        SetReplayProgress((target.SessionElapsedSeconds - start) / duration);
     }
 
     private void ReplayTick(object? sender, EventArgs e)
     {
-        if (!IsPlaying || ReplaySamples.Count <= 1) return;
-
-        var now = Stopwatch.GetTimestamp();
-        if (_lastReplayTickTimestamp == 0)
+        if (!IsPlaying || IsReplayScrubbing) return;
+        if (e is not RenderingEventArgs rendering
+            || !CanProcessReplayFrame(_lastReplayRenderingTime, rendering.RenderingTime)) return;
+        _lastReplayRenderingTime = rendering.RenderingTime;
+        if (!CanControlPlayback())
         {
-            _lastReplayTickTimestamp = now;
+            IsPlaying = false;
+            StopReplayClock();
+            _lastReplayTickTimestamp = 0;
+            _lastReplayTelemetryTimestamp = 0;
+            _resumeReplayAfterScrub = false;
             return;
         }
 
+        var now = Stopwatch.GetTimestamp();
+        if (_lastReplayTickTimestamp == 0) AnchorReplayClock(ReplayProgress);
         var elapsedSeconds = (now - _lastReplayTickTimestamp) / (double)Stopwatch.Frequency;
-        _lastReplayTickTimestamp = now;
         if (!double.IsFinite(elapsedSeconds) || elapsedSeconds <= 0) return;
-
-        // Keep playback smooth after a debugger break or a temporarily blocked UI thread.
-        elapsedSeconds = Math.Min(elapsedSeconds, 0.25);
-        var duration = ReplaySamples[^1].SessionElapsedSeconds - ReplaySamples[0].SessionElapsedSeconds;
+        var duration = ActivePlaybackDurationSeconds();
         if (!double.IsFinite(duration) || duration <= 0) return;
 
-        var next = ReplayProgress + elapsedSeconds * Math.Max(0, PlaybackRate) / duration;
-        ReplayProgress = next >= 1 ? next - Math.Floor(next) : Math.Max(0, next);
+        var absoluteProgress = CalculateAbsoluteReplayProgress(_replayAnchorProgress, elapsedSeconds, PlaybackRate, duration);
+        if (!double.IsFinite(absoluteProgress)) return;
+        var next = absoluteProgress >= 1 ? absoluteProgress - Math.Floor(absoluteProgress) : Math.Max(0, absoluteProgress);
+        if (!CanPublishReplayProgress(ReplayProgress, next, _lastReplayAbsoluteProgress, absoluteProgress)) return;
+        _lastReplayAbsoluteProgress = absoluteProgress;
+        SetReplayProgress(next, isClockUpdate: true);
     }
 
-    partial void OnReplayProgressChanged(double value)
+    private void SetReplayProgress(double value, bool isClockUpdate = false)
     {
-        if (ReplaySamples.Count > 0)
+        var wasInternalUpdate = _isInternalReplayProgressUpdate;
+        var wasTickUpdate = _isReplayTickUpdate;
+        _isInternalReplayProgressUpdate = true;
+        _isReplayTickUpdate = isClockUpdate;
+        try
         {
-            var index = Math.Clamp((int)Math.Round(value * (ReplaySamples.Count - 1)), 0, ReplaySamples.Count - 1);
-            CurrentSample = ReplaySamples[index];
+            ReplayProgress = value;
+        }
+        finally
+        {
+            _isInternalReplayProgressUpdate = wasInternalUpdate;
+            _isReplayTickUpdate = wasTickUpdate;
         }
     }
 
-    partial void OnCurrentSampleChanged(TelemetrySample? value) => RefreshTelemetry();
+    private static bool CanAcceptReplayProgressWrite(bool isPlaying, bool isScrubbing, bool isInternalUpdate) =>
+        !isPlaying || isScrubbing || isInternalUpdate;
+
+    private static double CalculateAbsoluteReplayProgress(
+        double anchorProgress,
+        double elapsedSeconds,
+        double playbackRate,
+        double durationSeconds) =>
+        anchorProgress + elapsedSeconds * Math.Max(0, playbackRate) / durationSeconds;
+
+    private static bool CanProcessReplayFrame(TimeSpan? previous, TimeSpan current) =>
+        previous is null || current > previous.Value;
+
+    private static bool CanPublishReplayProgress(
+        double previous,
+        double next,
+        double previousAbsoluteProgress,
+        double absoluteProgress) =>
+        double.IsFinite(next)
+        && double.IsFinite(previousAbsoluteProgress)
+        && double.IsFinite(absoluteProgress)
+        && absoluteProgress >= previousAbsoluteProgress
+        && (next >= previous || Math.Floor(absoluteProgress) > Math.Floor(previousAbsoluteProgress));
+
+    private void AnchorReplayClock(double progress)
+    {
+        _replayAnchorProgress = Math.Clamp(double.IsFinite(progress) ? progress : 0, 0, 1);
+        _lastReplayAbsoluteProgress = _replayAnchorProgress;
+        _lastReplayTickTimestamp = Stopwatch.GetTimestamp();
+    }
+
+    private void StartReplayClock()
+    {
+        if (_isReplayClockSubscribed) return;
+        _lastReplayRenderingTime = null;
+        CompositionTarget.Rendering += ReplayTick;
+        _isReplayClockSubscribed = true;
+    }
+
+    private void StopReplayClock()
+    {
+        if (!_isReplayClockSubscribed) return;
+        CompositionTarget.Rendering -= ReplayTick;
+        _isReplayClockSubscribed = false;
+        _lastReplayRenderingTime = null;
+    }
+
+    private bool CanUseReplayControls() => !_isInitializing && !IsBusy;
+
+    private bool CanControlPlayback() => CanUseReplayControls() && !IsRecording
+        && CurrentPage is PageKind.Realtime or PageKind.Replay or PageKind.Compare or PageKind.MultiLap
+        && ActivePlaybackDurationSeconds() > 0;
+
+    private double ActivePlaybackDurationSeconds() => CurrentPage switch
+    {
+        PageKind.Compare => LapComparison.IsAvailable
+            && ComparisonCurrentPoints.Count > 1
+            && ComparisonReferencePoints.Count > 1
+                ? SelectedComparisonCurrentLap?.LapTimeSeconds ?? 0
+                : 0,
+        PageKind.MultiLap => SelectedMultiLapRow is { } row
+            && MultiLapTraces.Any(trace => trace.TraceId == row.TraceId && trace.Points.Count > 1)
+                ? row.LapTimeSeconds
+                : 0,
+        PageKind.Realtime or PageKind.Replay => ReplaySamples.Count > 1
+            ? Math.Max(0, ReplaySamples[^1].SessionElapsedSeconds - ReplaySamples[0].SessionElapsedSeconds)
+            : 0,
+        _ => 0
+    };
+
+    private static TelemetrySample? SampleAtProgress(IReadOnlyList<TelemetrySample> samples, double progress)
+    {
+        if (samples.Count == 0) return null;
+        if (samples.Count == 1) return samples[0];
+        var normalized = Math.Clamp(double.IsFinite(progress) ? progress : 0, 0, 1);
+        var start = samples[0].SessionElapsedSeconds;
+        var end = samples[^1].SessionElapsedSeconds;
+        if (end <= start) return samples[Math.Clamp((int)Math.Round(normalized * (samples.Count - 1)), 0, samples.Count - 1)];
+        var target = start + normalized * (end - start);
+        var low = 0;
+        var high = samples.Count - 1;
+        while (low < high)
+        {
+            var middle = (low + high) / 2;
+            if (samples[middle].SessionElapsedSeconds < target) low = middle + 1;
+            else high = middle;
+        }
+        if (low == 0) return samples[0];
+        var before = samples[low - 1];
+        var after = samples[low];
+        var span = after.SessionElapsedSeconds - before.SessionElapsedSeconds;
+        if (!double.IsFinite(span) || span <= 0) return before with { SessionElapsedSeconds = target };
+        var fraction = Math.Clamp((target - before.SessionElapsedSeconds) / span, 0, 1);
+        var capturedSpan = after.CapturedAtUtc - before.CapturedAtUtc;
+        var period = Math.Min(0.25, (end - start) / (samples.Count - 1));
+        if (TelemetryPathBuilder.IsMotionGap(span, double.Hypot(after.WorldPosition.X - before.WorldPosition.X,
+            after.WorldPosition.Z - before.WorldPosition.Z), period))
+        {
+            var heldSample = fraction >= 0.999999 ? after : before;
+            return heldSample with
+            {
+                CapturedAtUtc = before.CapturedAtUtc + TimeSpan.FromTicks((long)(capturedSpan.Ticks * fraction)),
+                SessionElapsedSeconds = target
+            };
+        }
+        var discreteSample = fraction >= 0.999999 ? after : before;
+        return discreteSample with
+        {
+            CapturedAtUtc = before.CapturedAtUtc + TimeSpan.FromTicks((long)(capturedSpan.Ticks * fraction)),
+            SessionElapsedSeconds = target,
+            LapDistanceMeters = InterpolateDiscontinuous(before.LapDistanceMeters, after.LapDistanceMeters, fraction, 250),
+            WorldPosition = InterpolateVector(before.WorldPosition, after.WorldPosition, fraction),
+            LocalVelocity = InterpolateVector(before.LocalVelocity, after.LocalVelocity, fraction),
+            LocalAcceleration = InterpolateVector(before.LocalAcceleration, after.LocalAcceleration, fraction),
+            SpeedMetersPerSecond = Interpolate(before.SpeedMetersPerSecond, after.SpeedMetersPerSecond, fraction),
+            EngineRpm = Interpolate(before.EngineRpm, after.EngineRpm, fraction),
+            Throttle = Interpolate(before.Throttle, after.Throttle, fraction),
+            Brake = Interpolate(before.Brake, after.Brake, fraction),
+            Steering = Interpolate(before.Steering, after.Steering, fraction),
+            Clutch = Interpolate(before.Clutch, after.Clutch, fraction),
+            FuelLiters = Interpolate(before.FuelLiters, after.FuelLiters, fraction),
+            BrakeBiasRear = Interpolate(before.BrakeBiasRear, after.BrakeBiasRear, fraction),
+            ErsBatteryFraction = InterpolateDiscontinuous(before.ErsBatteryFraction, after.ErsBatteryFraction, fraction, 0.5),
+            PathLateralMeters = InterpolateNullable(before.PathLateralMeters, after.PathLateralMeters, fraction),
+            TrackEdgeMeters = InterpolateNullable(before.TrackEdgeMeters, after.TrackEdgeMeters, fraction),
+            Environment = new EnvironmentSample(
+                Interpolate(before.Environment.AmbientTemperatureCelsius, after.Environment.AmbientTemperatureCelsius, fraction),
+                Interpolate(before.Environment.TrackTemperatureCelsius, after.Environment.TrackTemperatureCelsius, fraction),
+                Interpolate(before.Environment.RainFraction, after.Environment.RainFraction, fraction),
+                Interpolate(before.Environment.PathWetnessFraction, after.Environment.PathWetnessFraction, fraction),
+                InterpolateVector(before.Environment.WindMetersPerSecond, after.Environment.WindMetersPerSecond, fraction),
+                discreteSample.Environment.TrackGripLevel,
+                Interpolate(before.Environment.CloudDarknessFraction, after.Environment.CloudDarknessFraction, fraction))
+        };
+    }
+
+    private static double Interpolate(double before, double after, double fraction) =>
+        double.IsFinite(before) && double.IsFinite(after) ? before + (after - before) * fraction
+        : double.IsFinite(before) ? before : after;
+
+    private static double InterpolateDiscontinuous(
+        double before,
+        double after,
+        double fraction,
+        double maximumStep) =>
+        double.IsFinite(before) && double.IsFinite(after) && Math.Abs(after - before) <= maximumStep
+            ? before + (after - before) * fraction
+            : fraction < 1 ? before : after;
+
+    private static double? InterpolateNullable(double? before, double? after, double fraction)
+    {
+        if (before is { } first && double.IsFinite(first) && after is { } second && double.IsFinite(second))
+            return first + (second - first) * fraction;
+        return before is { } validBefore && double.IsFinite(validBefore) ? validBefore
+            : after is { } validAfter && double.IsFinite(validAfter) ? validAfter : null;
+    }
+
+    private static Vector3D InterpolateVector(Vector3D before, Vector3D after, double fraction) => new(
+        Interpolate(before.X, after.X, fraction),
+        Interpolate(before.Y, after.Y, fraction),
+        Interpolate(before.Z, after.Z, fraction));
+
+    private void OnReplayProgressChanged(double value)
+    {
+        if (!_isReplayTickUpdate && IsPlaying) AnchorReplayClock(value);
+        OnPropertyChanged(nameof(ReplayElapsedText));
+
+        if (CurrentPage is PageKind.Replay or PageKind.Realtime)
+        {
+            var now = Stopwatch.GetTimestamp();
+            var refreshTelemetry = !IsPlaying || IsReplayScrubbing || _lastReplayTelemetryTimestamp == 0
+                || now - _lastReplayTelemetryTimestamp >= Stopwatch.Frequency / 30
+                || value is <= 0.001 or >= 0.999;
+            if (refreshTelemetry)
+            {
+                _lastReplayTelemetryTimestamp = now;
+                RefreshPlaybackSample(value);
+            }
+        }
+        switch (CurrentPage)
+        {
+            case PageKind.Realtime:
+                OnPropertyChanged(nameof(RealtimeTrackProgress));
+                OnPropertyChanged(nameof(RealtimeFastestLapProgress));
+                break;
+            case PageKind.Replay:
+                OnPropertyChanged(nameof(ReplayFastestLapProgress));
+                break;
+            case PageKind.Compare:
+                NotifyComparisonPosition();
+                break;
+            case PageKind.MultiLap:
+                OnPropertyChanged(nameof(MultiLapFastestLapProgress));
+                break;
+        }
+    }
+
+    private void RefreshPlaybackSample(double progress)
+    {
+        var playbackSamples = CurrentPage is PageKind.Replay or PageKind.Realtime ? ReplaySamples
+            : Array.Empty<TelemetrySample>();
+        if (playbackSamples.Count > 0) CurrentSample = SampleAtProgress(playbackSamples, progress);
+    }
+
+    private void AdvanceCameraResetToken() => CameraResetToken = CameraResetToken == int.MaxValue
+        ? 0
+        : CameraResetToken + 1;
+
+    partial void OnCurrentSampleChanged(TelemetrySample? value)
+    {
+        RefreshTelemetry();
+        OnPropertyChanged(nameof(RealtimeVehiclePoint));
+        if (!IsRecording) return;
+        OnPropertyChanged(nameof(RealtimeTrackProgress));
+        OnPropertyChanged(nameof(RealtimeFastestLapProgress));
+    }
+    partial void OnCurrentPageChanged(PageKind value)
+    {
+        OnPropertyChanged(nameof(CurrentLapText));
+        AdvanceCameraResetToken();
+        if (value == PageKind.Compare) FocusCorner(SelectedCorner);
+        if (value == PageKind.Coach) PreparePracticeView();
+        if (!IsRecording && value is PageKind.Replay or PageKind.Realtime) RefreshPlaybackSample(ReplayProgress);
+        if (!CanControlPlayback() && IsPlaying)
+        {
+            IsPlaying = false;
+            StopReplayClock();
+            _lastReplayTickTimestamp = 0;
+            _lastReplayTelemetryTimestamp = 0;
+        }
+        else if (IsPlaying)
+        {
+            AnchorReplayClock(ReplayProgress);
+        }
+        ToggleReplayCommand.NotifyCanExecuteChanged();
+        SeekReplayCommand.NotifyCanExecuteChanged();
+    }
     partial void OnCurrentSessionChanged(TelemetrySession? value) => RefreshAll();
     partial void OnConnectionChanged(LmuConnectionStatus value) => RefreshAll();
-    partial void OnIsRecordingChanged(bool value) => RefreshAll();
+    partial void OnIsRecordingChanged(bool value)
+    {
+        RefreshAll();
+        RefreshCornerDetails();
+    }
     partial void OnIsAxisPedalDisplayChanged(bool value)
     {
         OnPropertyChanged(nameof(IsClassicPedalDisplay));
         _preferences = _preferences with { UseAxisPedalDisplay = value };
         SavePreferences();
     }
-    partial void OnIsBusyChanged(bool value) => RefreshCommands();
+    partial void OnUseThreeDimensionalMapsChanged(bool value)
+    {
+        OnPropertyChanged(nameof(UseTwoDimensionalMaps));
+        _preferences = _preferences with { UseThreeDimensionalMaps = value };
+        SavePreferences();
+    }
+    partial void OnIsBusyChanged(bool value)
+    {
+        RefreshCommands();
+        OnPropertyChanged(nameof(CanReport));
+    }
+    partial void OnIsReplayScrubbingChanged(bool value)
+    {
+        if (value)
+        {
+            _resumeReplayAfterScrub = IsPlaying && _isReplayClockSubscribed;
+            if (_resumeReplayAfterScrub) StopReplayClock();
+            return;
+        }
+
+        if (_resumeReplayAfterScrub && IsPlaying && CanControlPlayback())
+        {
+            AnchorReplayClock(ReplayProgress);
+            StartReplayClock();
+        }
+        _resumeReplayAfterScrub = false;
+    }
+    partial void OnPlaybackRateChanged(double value)
+    {
+        if (IsPlaying) AnchorReplayClock(ReplayProgress);
+        OnPropertyChanged(nameof(PlaybackRateText));
+    }
     partial void OnRecoverableSessionCountChanged(int value) => RecoverLatestCommand.NotifyCanExecuteChanged();
     partial void OnSelectedCornerChanged(CornerAnalysisResult? value)
     {
@@ -926,11 +1440,39 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(SelectedCornerTitle));
         OnPropertyChanged(nameof(SelectedCornerLossText));
         OnPropertyChanged(nameof(SelectedCornerSpeedText));
+        RefreshCornerDetails();
+        FocusCorner(value);
     }
-    partial void OnSelectedReplayLapChanged(LapRecord? value) => PrepareReplay(value);
-    partial void OnSelectedMultiLapRowChanged(MultiLapRow? value) => OnPropertyChanged(nameof(SelectedMultiLapNumber));
-    partial void OnSelectedComparisonCurrentLapChanged(LapRecord? value) => RefreshSelectedComparison();
-    partial void OnSelectedComparisonReferenceLapChanged(LapRecord? value) => RefreshSelectedComparison();
+    partial void OnSelectedReplayLapChanged(LapRecord? value)
+    {
+        PrepareReplay(value);
+        AdvanceCameraResetToken();
+        OnPropertyChanged(nameof(ReplayFastestLapProgress));
+    }
+    partial void OnSelectedMultiLapRowChanged(MultiLapRow? value)
+    {
+        OnPropertyChanged(nameof(SelectedMultiLapTraceId));
+        OnPropertyChanged(nameof(MultiLapFastestLapProgress));
+        if (CurrentPage == PageKind.MultiLap)
+        {
+            SetReplayProgress(0);
+            if (IsPlaying) AnchorReplayClock(0);
+            AdvanceCameraResetToken();
+        }
+        ToggleReplayCommand.NotifyCanExecuteChanged();
+        SeekReplayCommand.NotifyCanExecuteChanged();
+    }
+    partial void OnSelectedComparisonCurrentLapChanged(LapRecord? value)
+    {
+        OnPropertyChanged(nameof(CurrentLapText));
+        RefreshSelectedComparison();
+        AdvanceCameraResetToken();
+    }
+    partial void OnSelectedComparisonReferenceLapChanged(LapRecord? value)
+    {
+        RefreshSelectedComparison();
+        AdvanceCameraResetToken();
+    }
     partial void OnLibrarySearchTextChanged(string value) => ApplyLibraryFilters();
     partial void OnSelectedLibraryTrackFilterChanged(string value) => ApplyLibraryFilters();
     partial void OnSelectedLibraryVehicleFilterChanged(string value) => ApplyLibraryFilters();
@@ -938,10 +1480,6 @@ public partial class MainViewModel : ObservableObject
     partial void OnSelectedLibrarySessionFilterChanged(string value) => ApplyLibraryFilters();
     partial void OnSelectedLibraryValidityFilterChanged(string value) => ApplyLibraryFilters();
     partial void OnFilteredStoredSessionsChanged(ObservableCollection<StoredSessionInfo> value) => OnPropertyChanged(nameof(FilteredStoredSessionCountText));
-    partial void OnPlaybackRateChanged(double value)
-    {
-        OnPropertyChanged(nameof(PlaybackRateText));
-    }
     partial void OnSelectedStoredSessionChanged(StoredSessionInfo? value)
     {
         OpenSelectedSessionCommand.NotifyCanExecuteChanged();
@@ -951,6 +1489,7 @@ public partial class MainViewModel : ObservableObject
     }
     partial void OnSettingsSectionChanged(string value)
     {
+        OnPropertyChanged(nameof(IsTrackSettingsVisible));
         OnPropertyChanged(nameof(IsConnectionSettingsVisible));
         OnPropertyChanged(nameof(IsDisplaySettingsVisible));
         OnPropertyChanged(nameof(IsStorageSettingsVisible));
@@ -960,6 +1499,8 @@ public partial class MainViewModel : ObservableObject
     }
     partial void OnLapComparisonChanged(LapComparisonResult value)
     {
+        OnPropertyChanged(nameof(ComparisonQualityText));
+        OnPropertyChanged(nameof(ComparisonQualityDetail));
         OnPropertyChanged(nameof(ComparisonCurrentLabel));
         OnPropertyChanged(nameof(ComparisonReferenceLabel));
         OnPropertyChanged(nameof(LapDeltaText));
@@ -976,15 +1517,11 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(ComparisonReferencePoints));
         OnPropertyChanged(nameof(ComparisonCurrentSamples));
         OnPropertyChanged(nameof(ComparisonReferenceSamples));
+        NotifyComparisonPosition();
+        OnPropertyChanged(nameof(ComparisonReplayTotalText));
         OnPropertyChanged(nameof(ComparisonMaxSpeedText));
-        OnPropertyChanged(nameof(BrakePointDifferenceText));
-        OnPropertyChanged(nameof(BrakePointDifferenceHint));
-        OnPropertyChanged(nameof(FullThrottleDifferenceText));
-        OnPropertyChanged(nameof(FullThrottleDifferenceHint));
-        OnPropertyChanged(nameof(MinimumSpeedDifferenceText));
-        OnPropertyChanged(nameof(MinimumSpeedDifferenceHint));
-        OnPropertyChanged(nameof(ExitSpeedDifferenceText));
-        OnPropertyChanged(nameof(ExitSpeedDifferenceHint));
+        ToggleReplayCommand.NotifyCanExecuteChanged();
+        SeekReplayCommand.NotifyCanExecuteChanged();
     }
 
     public void SaveRealtimeTrackPanelRatio(double ratio)
@@ -1023,12 +1560,20 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(IsEnglishLanguage));
         OnPropertyChanged(nameof(IsGermanLanguage));
         OnPropertyChanged(nameof(SelectedLanguage));
+        RefreshLayoutChoices(SelectedLayout?.Name);
+        RefreshCornerDetails();
+        RefreshPracticeLabels();
+        OnPropertyChanged(nameof(GarageStatus));
+        ShowRuns(SelectedRun?.Run.Number);
         RefreshAll();
         SavePreferences();
     }
 
+    internal bool IsCapturingScreenshots { get; set; }
+
     private void SavePreferences()
     {
+        if (IsCapturingScreenshots) return;
         try
         {
             _preferencesStore.Save(_preferences);
@@ -1043,21 +1588,28 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    private void ConnectionTick(object? sender, EventArgs e)
+    private bool _checkingConnection;
+
+    private async void ConnectionTick(object? sender, EventArgs e)
     {
         if (IsRecording)
         {
-            if (_captureException is null && DateTimeOffset.UtcNow - _lastLiveSampleAtUtc > TimeSpan.FromSeconds(2))
+            if (_captureException is null && Stopwatch.GetElapsedTime(Interlocked.Read(ref _lastLiveTimestamp)) > TimeSpan.FromSeconds(2))
             {
                 StatusMessage = "LMU_Data 已连接，但遥测暂未推进；请确认游戏未暂停且车辆已进入可驾驶状态。";
             }
             return;
         }
-        if (IsBusy) return;
+        if (IsBusy || _checkingConnection) return;
+        _checkingConnection = true;
         try
         {
-            var updated = _probe.Probe(Connection.InstallationPath);
-            if (updated == Connection) return;
+            // Reading three headers and looking up the game process must
+            // never block a replay frame. Ignore stale results after a switch.
+            var initial = Connection;
+            var updated = await Task.Run(() => _probe.Probe(initial.InstallationPath));
+            if (IsBusy || IsRecording || !_connectionTimer.IsEnabled ||
+                !ReferenceEquals(initial, Connection) || updated == initial) return;
             Connection = updated;
             StatusMessage = updated.Diagnostic;
         }
@@ -1065,9 +1617,10 @@ public partial class MainViewModel : ObservableObject
         {
             Log.Debug(exception, "Periodic LMU connection probe failed");
         }
+        finally { _checkingConnection = false; }
     }
 
-    private void CompleteLiveLap(TelemetrySample nextLapSample)
+    private void CompleteLiveLap(TelemetrySample nextLapSample, LmuSessionContext? context)
     {
         if (_liveTrackPoints.Count > 20)
         {
@@ -1075,32 +1628,37 @@ public partial class MainViewModel : ObservableObject
         }
         _liveTrackPoints.Clear();
         _liveTrackPointsSnapshot = [];
+        _liveCurrentTraceSnapshot = [];
         _liveTrackLapNumber = nextLapSample.LapNumber;
-        _currentLapStartedAtSeconds = _liveContext?.LapStartElapsedSeconds > 0
-            ? _liveContext.LapStartElapsedSeconds
+        _currentLapStartedAtSeconds = context?.LapStartElapsedSeconds > 0
+            ? context.LapStartElapsedSeconds
             : nextLapSample.SessionElapsedSeconds;
+    }
 
-        var samples = _liveSamples.ToArray();
-        _liveLaps = TelemetryLapBuilder.Build(samples);
-        var completed = _liveLaps.LastOrDefault(lap => lap.IsComplete);
-        if (completed is not null)
+    private async Task PrepareLiveRoadAsync(TrackDefinition basis, IReadOnlyList<TelemetrySample> samples, IReadOnlyList<LapRecord> laps)
+    {
+        try
         {
-            var lapSamples = samples.Where(sample => sample.LapNumber == completed.LapNumber
-                && sample.SessionElapsedSeconds >= completed.StartedAtSeconds - 0.01
-                && sample.SessionElapsedSeconds <= completed.EndedAtSeconds + 0.01).ToArray();
-            var sectors = CalculateSectorTimes(lapSamples);
-            for (var index = 0; index < _liveSectorTimes.Length; index++) _liveSectorTimes[index] = sectors[index];
+            if (CurrentSession is not { } current) return;
+            var external = UseExternalRoads;
+            var view = await Task.Run(() =>
+            {
+                var aligned = TrackTimingLine.Align(basis, samples, laps);
+                var input = RoadLearning.Capture(current with { Track = aligned, Samples = samples, Laps = laps });
+                return _roads.Compose(new RoadRecord(aligned, input), external);
+            });
+            if (!IsRecording || !ReferenceEquals(laps, _liveLaps)) return;
+            _liveRoadView = view;
+            _completedLiveRoadPoints = view.Points;
+            OnPropertyChanged(nameof(RealtimeScenery));
+            OnPropertyChanged(nameof(RealtimeRoadPoints));
+            OnPropertyChanged(nameof(RealtimeRoadStatusText));
         }
-        _fuelPerLap = CalculateFuelPerLap(samples, _liveLaps);
-        RefreshMultiLapData();
-        OnPropertyChanged(nameof(TrackPoints));
-        OnPropertyChanged(nameof(RealtimeTrackPoints));
-        OnPropertyChanged(nameof(DashboardLaps));
-        OnPropertyChanged(nameof(Sector1TimeText));
-        OnPropertyChanged(nameof(Sector2TimeText));
-        OnPropertyChanged(nameof(Sector3TimeText));
-        OnPropertyChanged(nameof(BestDeltaText));
-        OnPropertyChanged(nameof(FuelRemainingLapsText));
+        catch (Exception ex)
+        {
+            // A failed background preview must never interrupt the recorder.
+            Log.Warning(ex, "Could not refresh the live road preview");
+        }
     }
 
     private SessionMetadata CreateLiveMetadata(
@@ -1127,31 +1685,62 @@ public partial class MainViewModel : ObservableObject
             diagnostic,
             null);
 
-    private void LoadSession(TelemetrySession session)
+    private async Task LoadSessionAsync(TelemetrySession session, string? sourcePath = null)
     {
-        var events = session.Events.Count > 0 ? session.Events : _eventDetector.Detect(session.Samples);
-        var rebuiltTrack = session.Samples.Count > 1
-            ? GpsTrackReconstructor.FromSamples(session.Metadata.TrackName, session.Samples, session.Laps.Any(lap => lap.IsComplete))
-            : session.Track;
-        var normalized = session with { Events = events, Track = rebuiltTrack };
-        normalized = normalized with { Recommendations = _recommendationEngine.Analyze(normalized) };
+        var results = Path.Combine(Connection.InstallationPath, "UserData", "Log", "Results");
+        // Only publish the completed pair on the dispatcher. The raw aligned route stays
+        // in the session for exports and package saves, separate from the display surface.
+        var external = UseExternalRoads;
+        var targets = _baselineFindings;
+        var (normalized, record, view, diagnosis, candidates, comparison, zones, practice, overview, setup, cadence, fuel, runs, notes) = await Task.Run(() =>
+        {
+            var indexed = session with { Samples = LapSampleSelector.IndexForReview(session.Samples) };
+            var prepared = _sessionAnalysisEngine.Prepare(indexed, results);
+            var rec = _roads.Resolve(prepared, sourcePath, results);
+            var reviewed = prepared with { Track = rec.Basis };
+            var info = _recommendationEngine.Diagnose(reviewed, GarageStore.Load(reviewed));
+            var rows = BuildTrialSamples(reviewed, info, targets);
+            var pair = _sessionAnalysisEngine.Compare(reviewed);
+            var measured = _sessionAnalysisEngine.AnalyzeCorners(reviewed, pair);
+            var mesh = _roads.Compose(rec, external);
+            var snapshot = SetupSnapshotProbe.FromSession(reviewed);
+            return (reviewed with { Recommendations = info.Recommendations }, rec, mesh,
+                info, rows, pair, measured, PracticeReview.Build(reviewed, info, pair, measured, mesh.Points),
+                BuildOverview(reviewed.Laps, reviewed.Samples, reviewed.Track, snapshot), snapshot,
+                TelemetryCadence.Measure(reviewed.Samples), CalculateFuelPerLap(reviewed.Samples, reviewed.Laps),
+                PitHistory.Build(reviewed), SetupNotes.Load(_repository.RootDirectory, reviewed.Metadata));
+        });
+        _activeRoad = record;
+        _roadView = view;
+        _reviewBasis = normalized.Track;
+        _reviewRoad = view.Points;
+        UpdateRate(cadence);
         CurrentSession = normalized;
-        _fuelPerLap = CalculateFuelPerLap(normalized.Samples, normalized.Laps);
+        PublishSetup(diagnosis, candidates);
+        _runs = runs;
+        _runNotes = notes;
+        ShowRuns();
+        _fuelPerLap = fuel;
         CurrentSample = normalized.Samples.LastOrDefault();
-        SetupSnapshot = SetupSnapshotProbe.FromSession(normalized);
-        RefreshMultiLapData();
-        var comparison = _sessionAnalysisEngine.Compare(normalized);
+        SetupSnapshot = setup;
+        PublishOverview(overview);
         _suppressComparisonSelection = true;
         SelectedComparisonCurrentLap = comparison.CurrentLap;
         SelectedComparisonReferenceLap = comparison.ReferenceLap;
         _suppressComparisonSelection = false;
         LapComparison = comparison;
-        CornerAnalyses = _sessionAnalysisEngine.AnalyzeCorners(normalized, LapComparison);
-        SelectedCorner = CornerAnalyses.FirstOrDefault();
+        RefreshComparisonSamples();
+        SelectedCorner = null;
+        RefreshCorners(zones);
+        PublishPractice(practice);
         OnPropertyChanged(nameof(ReplayableLaps));
         OnPropertyChanged(nameof(ComparisonLaps));
-        SelectedReplayLap = ReplayableLaps.LastOrDefault();
-        PrepareReplay(SelectedReplayLap);
+        var replayLap = comparison.CurrentLap ?? ReplayableLaps.LastOrDefault(l => l.IsValid) ?? ReplayableLaps.LastOrDefault();
+        var replaySelectionChanged = !EqualityComparer<LapRecord?>.Default.Equals(SelectedReplayLap, replayLap);
+        SelectedReplayLap = replayLap;
+        if (!replaySelectionChanged) PrepareReplay(replayLap);
+        FocusCorner(SelectedCorner);
+        RefreshLayoutChoices(record.Basis.Name);
     }
 
     private void PrepareReplay(LapRecord? lap)
@@ -1164,23 +1753,29 @@ public partial class MainViewModel : ObservableObject
         }
         else
         {
-            _replaySamples = lap is null
-                ? CurrentSession.Samples
-                : CurrentSession.Samples.Where(sample => sample.LapNumber == lap.LapNumber
-                    && sample.SessionElapsedSeconds >= lap.StartedAtSeconds - 0.01
-                    && sample.SessionElapsedSeconds <= lap.EndedAtSeconds + 0.01).ToArray();
-            _replayTrackPoints = _replaySamples
-                .Where(sample => sample.Quality.IsWorldPositionValid && sample.Quality.IsLapDistanceValid && sample.LapDistanceMeters >= 0)
-                .Where((_, index) => index % 5 == 0)
-                .Select(sample => new TrackPoint(sample.LapDistanceMeters, sample.WorldPosition.X, -sample.WorldPosition.Z, sample.WorldPosition.Y))
+            var series = lap is null ? null : SessionAnalysisEngine.AlignLap(CurrentSession, lap);
+            var selectedSamples = series?.Samples ?? CurrentSession.Samples;
+            _replaySamples = NormalizePlaybackSamples(selectedSamples);
+            _replayTrackPoints = BuildReplayPath(_replaySamples);
+            _replayEvents = (lap is null ? CurrentSession.Events : CurrentSession.Events.Where(item =>
+                item.LapNumber == lap.LapNumber
+                && item.SessionElapsedSeconds >= lap.StartedAtSeconds - 0.01
+                && item.SessionElapsedSeconds <= lap.EndedAtSeconds + 0.01)
+                .Select(item => item with { LapDistanceMeters = series!.DistanceAt(
+                    item.SessionElapsedSeconds - (lap.Timing?.StartSeconds ?? lap.StartedAtSeconds)) }).ToArray())
+                .OrderBy(item => item.SessionElapsedSeconds)
                 .ToArray();
-            _replayEvents = lap is null ? CurrentSession.Events : CurrentSession.Events.Where(item => item.LapNumber == lap.LapNumber).ToArray();
         }
-        ReplayProgress = 0;
+        SetReplayProgress(0);
+        if (IsPlaying) AnchorReplayClock(0);
         CurrentSample = _replaySamples.FirstOrDefault();
         OnPropertyChanged(nameof(ReplaySamples));
         OnPropertyChanged(nameof(PedalTraceSamples));
         OnPropertyChanged(nameof(ReplayTrackPoints));
+        OnPropertyChanged(nameof(HomeTrackPoints));
+        OnPropertyChanged(nameof(RealtimeTrackPoints));
+        OnPropertyChanged(nameof(RealtimeTrackProgress));
+        OnPropertyChanged(nameof(RealtimeFastestLapProgress));
         OnPropertyChanged(nameof(ReplayEvents));
         OnPropertyChanged(nameof(ReplayEventRows));
         OnPropertyChanged(nameof(ReplayLapText));
@@ -1195,49 +1790,108 @@ public partial class MainViewModel : ObservableObject
         RefreshCommands();
     }
 
+    private static IReadOnlyList<TelemetrySample> NormalizePlaybackSamples(IEnumerable<TelemetrySample> source) =>
+        source.Where(sample => double.IsFinite(sample.SessionElapsedSeconds))
+            .OrderBy(sample => sample.SessionElapsedSeconds)
+            .ThenBy(sample => sample.Sequence)
+            .ToArray();
+
+    private static IReadOnlyList<TrackPoint> BuildReplayPath(IReadOnlyList<TelemetrySample> samples) =>
+        TelemetryPathBuilder.BuildActualPath(samples);
+
+    private static TrackPoint BuildLivePathPoint(TelemetrySample sample, TrackPoint? previous)
+    {
+        var point = TrackPoint.FromSample(sample);
+        if (TelemetryPathBuilder.HasReliableTrackCoordinate(sample)) return point;
+
+        var distance = previous?.DistanceMeters ?? 0;
+        if (previous is not null)
+        {
+            var deltaX = point.X - previous.X;
+            var deltaY = point.Y - previous.Y;
+            var step = Math.Sqrt(deltaX * deltaX + deltaY * deltaY);
+            if (double.IsFinite(step)) distance += step;
+        }
+        return point with
+        {
+            DistanceMeters = Math.Max(0, distance),
+            PathLateralMeters = null,
+            TrackEdgeMeters = null,
+            HasLeftCurb = false,
+            HasRightCurb = false,
+            LeftTrackEdgeMeters = null,
+            RightTrackEdgeMeters = null
+        };
+    }
+
     private void RefreshSelectedComparison()
     {
         if (_suppressComparisonSelection || CurrentSession is null) return;
         LapComparison = _sessionAnalysisEngine.Compare(CurrentSession, SelectedComparisonCurrentLap, SelectedComparisonReferenceLap);
-        CornerAnalyses = _sessionAnalysisEngine.AnalyzeCorners(CurrentSession, LapComparison);
-        SelectedCorner = CornerAnalyses.FirstOrDefault();
+        RefreshComparisonSamples();
+        RefreshCorners();
+        ToggleReplayCommand.NotifyCanExecuteChanged();
+        SeekReplayCommand.NotifyCanExecuteChanged();
+    }
+
+    private void RefreshComparisonSamples()
+    {
+        _comparisonCurrentSamples = LapComparison.CurrentSeries?.Samples ?? [];
+        _comparisonReferenceSamples = LapComparison.ReferenceSeries?.Samples ?? [];
+        OnPropertyChanged(nameof(ComparisonMaxSpeedText));
+        OnPropertyChanged(nameof(ComparisonCurrentSamples));
+        OnPropertyChanged(nameof(ComparisonReferenceSamples));
     }
 
     private void SwapComparisonLaps()
     {
         if (SelectedComparisonCurrentLap is null || SelectedComparisonReferenceLap is null) return;
+        var distance = ComparisonDistanceMeters;
+        var sameDistance = CompareAtSameDistance;
         var current = SelectedComparisonCurrentLap;
         _suppressComparisonSelection = true;
         SelectedComparisonCurrentLap = SelectedComparisonReferenceLap;
         SelectedComparisonReferenceLap = current;
         _suppressComparisonSelection = false;
         RefreshSelectedComparison();
+        CompareAtSameDistance = sameDistance;
+        SeekComparisonDistance(distance);
     }
 
-    private void RefreshMultiLapData()
+    private sealed record OverviewData(IReadOnlyList<LapRecord> Complete, LapRecord? Best,
+        IReadOnlyList<MultiLapRow> Rows, IReadOnlyList<LapTrace> Traces);
+
+    // This work scales with an entire stint. Only immutable results are sent
+    // to WPF, both during a recording and while opening a previous one.
+    private static OverviewData BuildOverview(IReadOnlyList<LapRecord> source, IReadOnlyList<TelemetrySample> samples,
+        TrackDefinition track, SetupSnapshot setup, double liveLength = 0)
     {
-        var laps = OverviewLaps.OrderBy(lap => lap.LapNumber).ToArray();
-        var samples = IsRecording ? _liveSamples.ToArray() : CurrentSession?.Samples.ToArray() ?? [];
-        var bestLap = laps.Where(lap => lap.IsComplete && lap.IsValid)
-            .OrderBy(lap => lap.LapTimeSeconds).FirstOrDefault();
+        var laps = source.ToArray();
+        var trackLength = ResolveTrackLength(samples, track, liveLength);
+        var complete = SessionAnalysisEngine.SelectTrackCompleteLaps(laps, samples, trackLength);
+        var trackCompleteSet = complete.ToHashSet();
+        var bestLap = complete.Where(lap => lap.IsValid).MinBy(lap => lap.LapTimeSeconds);
         var bestTime = bestLap?.LapTimeSeconds;
-        var trackLength = ResolveTrackLength(samples);
         var rows = new List<MultiLapRow>(laps.Length);
         var traces = new List<LapTrace>(laps.Length);
 
-        foreach (var lap in laps)
+        for (var traceId = 0; traceId < laps.Length; traceId++)
         {
-            var lapSamples = samples.Where(sample => sample.LapNumber == lap.LapNumber
-                    && sample.SessionElapsedSeconds >= lap.StartedAtSeconds - 0.01
-                    && sample.SessionElapsedSeconds <= lap.EndedAtSeconds + 0.01)
+            var lap = laps[traceId];
+            var lapSamples = LapSampleSelector.Select(samples, lap)
                 .OrderBy(sample => sample.SessionElapsedSeconds)
                 .ToArray();
-            var sectors = CalculateSectorOverview(lapSamples, trackLength);
+            var sectors = CalculateSectorOverview(lapSamples, lap);
             var lastSample = lapSamples.LastOrDefault();
-            double? delta = bestTime is null || lap.LapTimeSeconds <= 0 ? null : lap.LapTimeSeconds - bestTime.Value;
-            var validityText = !lap.IsComplete ? "— 片段" : lap.IsValid ? "✓ 有效" : "× 无效";
-            var validityColor = !lap.IsComplete ? "#F5B942" : lap.IsValid ? "#20C76F" : "#F04444";
+            var isTrackComplete = trackCompleteSet.Contains(lap);
+            var isDisplayComplete = lap.IsComplete && isTrackComplete;
+            var isDisplayValid = isDisplayComplete && lap.IsValid;
+            double? delta = bestTime is null || lap.LapTimeSeconds <= 0 || !isDisplayValid
+                ? null : lap.LapTimeSeconds - bestTime.Value;
+            var validityText = !isDisplayComplete ? "— 片段" : isDisplayValid ? "✓ 有效" : $"× {lap.StatusText}";
+            var validityColor = !isDisplayComplete ? "#F5B942" : isDisplayValid ? "#20C76F" : "#F04444";
             rows.Add(new MultiLapRow(
+                traceId,
                 lap.LapNumber,
                 lap.LapTimeSeconds,
                 lap.LapTimeSeconds > 0 ? FormatTime(lap.LapTimeSeconds) : "--:--.---",
@@ -1249,39 +1903,53 @@ public partial class MainViewModel : ObservableObject
                 sectors[0].Seconds,
                 sectors[1].Seconds,
                 sectors[2].Seconds,
-                lap.IsValid,
-                lap.IsComplete,
+                isDisplayValid,
+                isDisplayComplete,
                 validityText,
                 validityColor,
-                ResolveTireText(lastSample),
+                ResolveTireText(lastSample, setup),
                 lastSample is null ? "--" : $"{lastSample.FuelLiters:F1} L",
                 WeatherText(lastSample?.Environment),
                 lastSample is null ? "--" : $"{lastSample.Environment.AmbientTemperatureCelsius:F1}°",
                 lastSample is null ? "--" : $"{lastSample.Environment.TrackTemperatureCelsius:F1}°"));
 
-            var validPositions = lapSamples
-                .Where(sample => sample.Quality.IsWorldPositionValid && sample.Quality.IsLapDistanceValid && sample.LapDistanceMeters >= 0)
-                .ToArray();
-            if (validPositions.Length > 1)
+            var lapPoints = SessionAnalysisEngine.BuildLapPoints(lapSamples, trackLength);
+            if (lapPoints.Count > 1)
             {
-                var stride = Math.Max(1, validPositions.Length / 800);
-                var points = validPositions.Where((_, index) => index % stride == 0 || index == validPositions.Length - 1)
-                    .Select(sample => new TrackPoint(sample.LapDistanceMeters, sample.WorldPosition.X, -sample.WorldPosition.Z, sample.WorldPosition.Y))
+                var stride = Math.Max(1, lapPoints.Count / 800);
+                var points = lapPoints.Where((_, index) => index % stride == 0 || index == lapPoints.Count - 1)
                     .ToArray();
-                traces.Add(new LapTrace(lap.LapNumber, lap.IsValid, lap.IsComplete, lap.LapNumber == bestLap?.LapNumber, points));
+                traces.Add(new LapTrace(traceId, lap.LapNumber, isDisplayValid, isDisplayComplete, lap == bestLap, points));
             }
         }
 
-        var selectedLapNumber = SelectedMultiLapRow?.LapNumber;
+        return new(complete, bestLap, rows, traces);
+    }
+
+    private void PublishOverview(OverviewData data)
+    {
+        var (complete, bestLap, rows, traces) = data;
+        _trackCompleteLaps = complete;
+        _fastestCompleteLap = bestLap;
+        var selectedTraceId = SelectedMultiLapRow?.TraceId;
         _multiLapRows = rows;
         _multiLapTraces = traces;
+        _fastestLapPoints = traces.FirstOrDefault(trace => trace.IsBest)?.Points ?? [];
         _lapHistogramBars = BuildLapHistogram(rows);
-        SelectedMultiLapRow = rows.FirstOrDefault(row => row.LapNumber == selectedLapNumber)
-            ?? rows.FirstOrDefault(row => row.LapNumber == bestLap?.LapNumber)
+        SelectedMultiLapRow = rows.FirstOrDefault(row => row.TraceId == selectedTraceId)
+            ?? rows.FirstOrDefault(row => bestLap is not null
+                && row.LapNumber == bestLap.LapNumber
+                && Math.Abs(row.LapTimeSeconds - bestLap.LapTimeSeconds) < 0.001)
             ?? rows.LastOrDefault(row => row.IsComplete)
             ?? rows.LastOrDefault();
         OnPropertyChanged(nameof(MultiLapRows));
         OnPropertyChanged(nameof(MultiLapTraces));
+        OnPropertyChanged(nameof(FastestLapPoints));
+        OnPropertyChanged(nameof(ReplayableLaps));
+        OnPropertyChanged(nameof(ComparisonLaps));
+        OnPropertyChanged(nameof(RealtimeFastestLapProgress));
+        OnPropertyChanged(nameof(ReplayFastestLapProgress));
+        OnPropertyChanged(nameof(MultiLapFastestLapProgress));
         OnPropertyChanged(nameof(LapHistogramBars));
         OnPropertyChanged(nameof(CompleteLapCount));
         OnPropertyChanged(nameof(ValidCompleteLapCount));
@@ -1296,42 +1964,23 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(InvalidLapCountText));
     }
 
-    private double ResolveTrackLength(IReadOnlyList<TelemetrySample> samples)
+    private static double ResolveTrackLength(IReadOnlyList<TelemetrySample> samples, TrackDefinition track, double liveLength)
     {
-        var sessionLength = CurrentSession?.Track.CenterLine.Count > 1
-            ? CurrentSession.Track.CenterLine.Max(point => point.DistanceMeters)
-            : 0;
-        var liveLength = _liveContext?.TrackLengthMeters ?? 0;
+        var sessionLength = track.CenterLine.Count > 1 ? track.CenterLine.Max(point => point.DistanceMeters) : 0;
         var sampledLength = samples.Count > 0 ? samples.Max(sample => sample.LapDistanceMeters) : 0;
         return Math.Max(1, Math.Max(Math.Max(sessionLength, liveLength), sampledLength));
     }
 
-    private static SectorOverview[] CalculateSectorOverview(IReadOnlyList<TelemetrySample> samples, double trackLength)
+    private static SectorOverview[] CalculateSectorOverview(IReadOnlyList<TelemetrySample> samples, LapRecord lap)
     {
-        var result = new SectorOverview[3];
-        if (samples.Count == 0) return result;
-        var hasOfficialSectors = samples.Any(sample => sample.CurrentSector is >= 0 and <= 2);
-        int SectorOf(TelemetrySample sample) => hasOfficialSectors
-            ? sample.CurrentSector
-            : Math.Clamp((int)(Math.Max(0, sample.LapDistanceMeters) / trackLength * 3), 0, 2);
-        for (var sectorIndex = 0; sectorIndex < 3; sectorIndex++)
+        var times = LapTimingResolver.FromTelemetry(lap, samples).Timing?.Splits ?? [null, null, null];
+        return Enumerable.Range(0, 3).Select(i =>
         {
-            var sectorSamples = samples.Where(sample => SectorOf(sample) == sectorIndex)
-                .OrderBy(sample => sample.SessionElapsedSeconds)
-                .ToArray();
-            if (sectorSamples.Length == 0) continue;
-            var seconds = 0d;
-            for (var index = 1; index < samples.Count; index++)
-            {
-                if (SectorOf(samples[index - 1]) != sectorIndex || SectorOf(samples[index]) != sectorIndex) continue;
-                var delta = samples[index].SessionElapsedSeconds - samples[index - 1].SessionElapsedSeconds;
-                if (delta is > 0 and < 1) seconds += delta;
-            }
-            var speeds = sectorSamples.Select(sample => sample.SpeedMetersPerSecond * 3.6)
-                .Where(speed => double.IsFinite(speed) && speed >= 0).ToArray();
-            result[sectorIndex] = new SectorOverview(seconds, speeds.Length > 0 ? speeds.Average() : 0);
-        }
-        return result;
+            var average = samples.Where(s => s.CurrentSector == i)
+                .Select(s => s.SpeedMetersPerSecond * 3.6).Where(v => double.IsFinite(v) && v >= 0)
+                .DefaultIfEmpty().Average();
+            return new SectorOverview(times[i] ?? 0, average);
+        }).ToArray();
     }
 
     private IReadOnlyList<LapHistogramBar> BuildLapHistogram(IReadOnlyList<MultiLapRow> rows)
@@ -1362,7 +2011,7 @@ public partial class MainViewModel : ObservableObject
             $"{FormatTime(lower + (index + 0.5) * width)} · {count} 圈")).ToArray();
     }
 
-    private string ResolveTireText(TelemetrySample? sample)
+    private static string ResolveTireText(TelemetrySample? sample, SetupSnapshot setup)
     {
         var front = sample?.FrontTireCompound?.Trim() ?? string.Empty;
         var rear = sample?.RearTireCompound?.Trim() ?? string.Empty;
@@ -1374,7 +2023,7 @@ public partial class MainViewModel : ObservableObject
             return $"前 {NormalizeCompound(front)} / 后 {NormalizeCompound(rear)}";
         }
 
-        var setupCompound = SetupSnapshot.Values.FirstOrDefault(value => value.Available
+        var setupCompound = setup.Values.FirstOrDefault(value => value.Available
             && value.Key.Contains("TIRE", StringComparison.OrdinalIgnoreCase)
             && value.Key.Contains("COMPOUND", StringComparison.OrdinalIgnoreCase)
             && !string.IsNullOrWhiteSpace(value.DisplayValue));
@@ -1399,7 +2048,7 @@ public partial class MainViewModel : ObservableObject
         var rear = sample?.RearTireCompound?.Trim() ?? string.Empty;
         if (!string.IsNullOrWhiteSpace(front) && !string.IsNullOrWhiteSpace(rear)
             && !string.Equals(NormalizeCompound(front), NormalizeCompound(rear), StringComparison.OrdinalIgnoreCase)) return "#7B8794";
-        var compound = !string.IsNullOrWhiteSpace(front) ? front : !string.IsNullOrWhiteSpace(rear) ? rear : ResolveTireText(sample);
+        var compound = !string.IsNullOrWhiteSpace(front) ? front : !string.IsNullOrWhiteSpace(rear) ? rear : ResolveTireText(sample, SetupSnapshot);
         if (compound.Contains("soft", StringComparison.OrdinalIgnoreCase) || compound.Contains('软') || compound.Contains("红胎", StringComparison.Ordinal)) return "#F04444";
         if (compound.Contains("medium", StringComparison.OrdinalIgnoreCase) || compound.Contains("中性", StringComparison.OrdinalIgnoreCase) || compound.Contains("黄胎", StringComparison.Ordinal)) return "#F2C94C";
         if (compound.Contains("hard", StringComparison.OrdinalIgnoreCase) || compound.Contains('硬') || compound.Contains("白胎", StringComparison.Ordinal)) return "#E9EEF5";
@@ -1456,12 +2105,11 @@ public partial class MainViewModel : ObservableObject
 
     private static string SectorSpeedText(double speedKph) => speedKph > 0 ? $"{speedKph:F0} km/h" : "--";
 
-    private IReadOnlyList<TelemetrySample> SamplesForComparisonLap(LapRecord? lap)
+    private static double SynchronizedLapProgress(double sourceProgress, double? sourceLapTime, double? targetLapTime)
     {
-        if (CurrentSession is null || lap is null) return [];
-        return CurrentSession.Samples.Where(sample => sample.LapNumber == lap.LapNumber
-            && sample.SessionElapsedSeconds >= lap.StartedAtSeconds - 0.01
-            && sample.SessionElapsedSeconds <= lap.EndedAtSeconds + 0.01).ToArray();
+        var normalized = Math.Clamp(double.IsFinite(sourceProgress) ? sourceProgress : 0, 0, 1);
+        if (sourceLapTime is not > 0 || targetLapTime is not > 0) return normalized;
+        return Math.Clamp(normalized * sourceLapTime.Value / targetLapTime.Value, 0, 1);
     }
 
     private void ResetLibraryFilters()
@@ -1483,11 +2131,12 @@ public partial class MainViewModel : ObservableObject
         {
             var search = LibrarySearchText.Trim();
             query = query.Where(entry => entry.Metadata.TrackName.Contains(search, StringComparison.OrdinalIgnoreCase)
+                || entry.DisplayTrackName.Contains(search, StringComparison.OrdinalIgnoreCase)
                 || entry.Metadata.VehicleName.Contains(search, StringComparison.OrdinalIgnoreCase)
                 || entry.Metadata.SessionType.Contains(search, StringComparison.OrdinalIgnoreCase)
                 || Path.GetFileNameWithoutExtension(entry.Path).Contains(search, StringComparison.OrdinalIgnoreCase));
         }
-        if (SelectedLibraryTrackFilter != "全部赛道") query = query.Where(entry => entry.Metadata.TrackName == SelectedLibraryTrackFilter);
+        if (SelectedLibraryTrackFilter != "全部赛道") query = query.Where(entry => entry.DisplayTrackName == SelectedLibraryTrackFilter);
         if (SelectedLibraryVehicleFilter != "全部车辆") query = query.Where(entry => entry.Metadata.VehicleName == SelectedLibraryVehicleFilter);
         if (SelectedLibrarySessionFilter != "全部会话") query = query.Where(entry => entry.Metadata.SessionType == SelectedLibrarySessionFilter);
         query = SelectedLibraryTimeFilter switch
@@ -1516,9 +2165,21 @@ public partial class MainViewModel : ObservableObject
 
     private async Task RefreshLibraryAsync(string? preferredPath = null)
     {
-        var entries = await _repository.ListEntriesAsync();
+        await _libraryGate.WaitAsync();
+        try
+        {
+            await IndexLibraryAsync(preferredPath ?? SelectedStoredSession?.Path);
+            await RefreshRoadCatalogAsync();
+        }
+        finally { _libraryGate.Release(); }
+    }
+
+    private async Task IndexLibraryAsync(string? preferredPath)
+    {
+        var directory = Path.Combine(Connection.InstallationPath, "UserData", "Log", "Results");
+        var entries = await Task.Run(() => _repository.ListEntriesAsync(directory));
         StoredSessions = new ObservableCollection<StoredSessionInfo>(entries);
-        LibraryTrackFilters = new ObservableCollection<string>(new[] { "全部赛道" }.Concat(entries.Select(entry => entry.Metadata.TrackName).Distinct().OrderBy(value => value)));
+        LibraryTrackFilters = new ObservableCollection<string>(new[] { "全部赛道" }.Concat(entries.Select(entry => entry.DisplayTrackName).Distinct().OrderBy(value => value)));
         LibraryVehicleFilters = new ObservableCollection<string>(new[] { "全部车辆" }.Concat(entries.Select(entry => entry.Metadata.VehicleName).Distinct().OrderBy(value => value)));
         LibrarySessionFilters = new ObservableCollection<string>(new[] { "全部会话" }.Concat(entries.Select(entry => entry.Metadata.SessionType).Distinct().OrderBy(value => value)));
         if (!LibraryTrackFilters.Contains(SelectedLibraryTrackFilter)) SelectedLibraryTrackFilter = "全部赛道";
@@ -1538,10 +2199,12 @@ public partial class MainViewModel : ObservableObject
         IsBusy = true;
         try
         {
-            var session = await _repository.OpenAsync(SelectedStoredSession.Path);
-            LoadSession(session);
-            CurrentPage = PageKind.MultiLap;
-            StatusMessage = $"已载入记录：{session.Metadata.TrackName}，可查看多圈、单圈回放和双圈对比。";
+            var path = SelectedStoredSession.Path;
+            var session = await _repository.OpenAsync(path);
+            await LoadSessionAsync(session, path);
+            if (HasBaseline) OpenSetup("Trial");
+            else CurrentPage = PageKind.MultiLap;
+            StatusMessage = $"已载入记录：{TrackName}。{TrackDataStatusText}";
         }
         catch (Exception exception)
         {
@@ -1582,41 +2245,84 @@ public partial class MainViewModel : ObservableObject
         StatusMessage = "记录已移到回收站，可以从 Windows 回收站恢复。";
     }
 
+    [ObservableProperty] private string _reviewError = "";
+    public string ReviewDescription => Local(
+        "保存到记录库后，这场数据才能参与赛道学习。仅导出会把文件写入文档下的 ApexTrace 目录。",
+        "Save to the library to include this run in track learning. Export only writes a file under Documents/ApexTrace.",
+        "Für die Streckenberechnung in der Bibliothek speichern. Export legt nur eine Datei unter Dokumente/ApexTrace ab.");
+
     private async Task SaveSessionAsync()
     {
-        if (CurrentSession is null) return;
-        LastSavedPath = await _repository.SaveAsync(CurrentSession);
-        StatusMessage = $"已保存到本地记录库：{LastSavedPath}";
-        IsEndModalVisible = false;
-        await RefreshLibraryAsync(LastSavedPath);
+        if (!CanReport || CurrentSession is null) return;
+        ReviewError = "";
+        IsBusy = true;
+        try
+        {
+            LastSavedPath = await _repository.SaveAndIndexAsync(CurrentSession,
+                Path.Combine(Connection.InstallationPath, "UserData", "Log", "Results"));
+            StatusMessage = $"已保存到本地记录库：{LastSavedPath}";
+            CloseReview();
+            await RefreshLibraryAsync(LastSavedPath);
+            if (HasBaseline) OpenSetup("Trial");
+            else CurrentPage = PageKind.Home;
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Could not save or refresh the session library");
+            if (IsEndModalVisible) ReviewError = ex.Message;
+            else StatusMessage = ex.Message;
+        }
+        finally { IsBusy = false; }
     }
 
-    private Task ExportDefaultAsync()
+    private async Task ExportDefaultAsync()
     {
+        ReviewError = "";
         var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "ApexTrace", "Exports");
         var path = Path.Combine(directory, $"ApexTrace_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.apextrace");
-        return ExportToAsync(path);
+        try { await ExportToAsync(path); }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Could not export the pending session");
+            ReviewError = ex.Message;
+        }
     }
 
-    private async Task DiscardAsync()
+    private bool CloseReview()
     {
-        if (_recorder?.SessionDirectory is { } directory)
+        IsEndModalVisible = false;
+        bool cleared = true;
+        try
         {
-            var expectedRoot = Path.GetFullPath(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ApexTrace", "Temp"));
-            var target = Path.GetFullPath(directory);
-            if (target.StartsWith(expectedRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) && Directory.Exists(target))
+            if (_recorder != null && CurrentSession is { } session &&
+                !_recorder.RetirePending(TempRoot, session.Metadata.SessionId))
             {
-                Directory.Delete(target, true);
+                cleared = false;
+                Log.Warning("Temporary recording retained because its location or contents have changed");
             }
         }
-        IsEndModalVisible = false;
-        StatusMessage = "本次临时记录已丢弃。";
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            cleared = false;
+            Log.Warning(ex, "Unable to clear the temporary recording");
+        }
+        _recorder = null;
         RefreshRecoverableSessions();
-        await Task.CompletedTask;
+        return cleared;
+    }
+
+    private Task DiscardAsync()
+    {
+        if (!IsEndModalVisible || IsBusy || IsRecording) return Task.CompletedTask;
+        StatusMessage = CloseReview() ? "本次临时记录已丢弃。"
+            : Local("未入库，临时文件未能清理。", "Not saved. Temporary files retained.", "Nicht gespeichert. Temporäre Dateien bleiben erhalten.");
+        return Task.CompletedTask;
     }
 
     private void RefreshAll()
     {
+        OnPropertyChanged(nameof(ReviewScenery));
+        OnPropertyChanged(nameof(RealtimeScenery));
         OnPropertyChanged(nameof(CanStartRecording));
         OnPropertyChanged(nameof(CanEndRecording));
         OnPropertyChanged(nameof(TrackName));
@@ -1626,28 +2332,26 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(ConnectionText));
         OnPropertyChanged(nameof(HeaderHashShort));
         OnPropertyChanged(nameof(TrackPoints));
+        OnPropertyChanged(nameof(HomeTrackPoints));
+        OnPropertyChanged(nameof(RealtimeRoadPoints));
+        OnPropertyChanged(nameof(RealtimeRoadStatusText));
+        OnPropertyChanged(nameof(PitLanePaths));
         OnPropertyChanged(nameof(RealtimeTrackPoints));
+        OnPropertyChanged(nameof(RealtimeCurrentTracePoints));
+        OnPropertyChanged(nameof(RealtimeVehiclePoint));
         OnPropertyChanged(nameof(RealtimeTrackProgress));
+        OnPropertyChanged(nameof(RealtimeFastestLapProgress));
         OnPropertyChanged(nameof(PedalTraceSamples));
         OnPropertyChanged(nameof(Laps));
         OnPropertyChanged(nameof(MultiLapRows));
         OnPropertyChanged(nameof(MultiLapTraces));
+        OnPropertyChanged(nameof(FastestLapPoints));
         OnPropertyChanged(nameof(LapHistogramBars));
-        OnPropertyChanged(nameof(SelectedMultiLapNumber));
+        OnPropertyChanged(nameof(SelectedMultiLapTraceId));
         OnPropertyChanged(nameof(DashboardLaps));
         OnPropertyChanged(nameof(Events));
         OnPropertyChanged(nameof(Recommendations));
-        OnPropertyChanged(nameof(PrimaryRecommendation));
-        OnPropertyChanged(nameof(PrimarySetupRecommendation));
-        OnPropertyChanged(nameof(RecommendationHeadline));
-        OnPropertyChanged(nameof(RecommendationCountText));
-        OnPropertyChanged(nameof(RecommendationImpactText));
-        OnPropertyChanged(nameof(RecommendationScopeText));
-        OnPropertyChanged(nameof(RecommendationEvidenceText));
-        OnPropertyChanged(nameof(RecommendationValidationText));
-        OnPropertyChanged(nameof(SetupRecommendationHeadline));
-        OnPropertyChanged(nameof(SetupRecommendationEvidenceText));
-        OnPropertyChanged(nameof(SetupRecommendationValidationText));
+        OnPropertyChanged(nameof(CanReport));
         OnPropertyChanged(nameof(ComparisonCurrentLabel));
         OnPropertyChanged(nameof(ComparisonReferenceLabel));
         OnPropertyChanged(nameof(LapDeltaText));
@@ -1656,6 +2360,10 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(Sector3DeltaText));
         OnPropertyChanged(nameof(ComparisonCurrentPoints));
         OnPropertyChanged(nameof(ComparisonReferencePoints));
+        OnPropertyChanged(nameof(ReplayFastestLapProgress));
+        NotifyComparisonPosition();
+        OnPropertyChanged(nameof(ComparisonReplayTotalText));
+        OnPropertyChanged(nameof(MultiLapFastestLapProgress));
         OnPropertyChanged(nameof(SampleCount));
         OnPropertyChanged(nameof(CompleteLapCount));
         OnPropertyChanged(nameof(ValidCompleteLapCount));
@@ -1669,6 +2377,8 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(InvalidLapCountText));
         OnPropertyChanged(nameof(LapSpreadText));
         OnPropertyChanged(nameof(TrackQualityText));
+        OnPropertyChanged(nameof(TrackDataStatusText));
+        OnPropertyChanged(nameof(TrackDataDiagnostic));
         OnPropertyChanged(nameof(ReplayAvailabilityText));
         OnPropertyChanged(nameof(ReplayableLaps));
         OnPropertyChanged(nameof(ReplayEventRows));
@@ -1676,25 +2386,16 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(CompletenessText));
         OnPropertyChanged(nameof(ImportSummary));
         OnPropertyChanged(nameof(SamplingRateText));
+        OnPropertyChanged(nameof(CaptureHealthText));
+        OnPropertyChanged(nameof(ComparisonQualityText));
+        OnPropertyChanged(nameof(ComparisonQualityDetail));
         RefreshTelemetry();
         RefreshCommands();
     }
 
     private void RefreshTelemetry()
     {
-        foreach (var property in new[] { nameof(SpeedText), nameof(SpeedValue), nameof(GearText), nameof(RpmText), nameof(RpmValue),
-                     nameof(ThrottleValue), nameof(BrakeValue), nameof(ThrottleText), nameof(BrakeText), nameof(SteeringText),
-                     nameof(SteeringDegrees), nameof(LateralGValue), nameof(LongitudinalGValue), nameof(LateralGText),
-                     nameof(LongitudinalGText), nameof(LapTimeText), nameof(BestDeltaText), nameof(AbsLevelText),
-                     nameof(TcLevelText), nameof(AbsStatusText), nameof(TcStatusText), nameof(IsErsAvailable), nameof(ErsBatteryText),
-                     nameof(ErsStateText), nameof(BrakeBiasText), nameof(BrakeBiasDetailText), nameof(FrontLeftTireTempText),
-                     nameof(FrontRightTireTempText), nameof(RearLeftTireTempText), nameof(RearRightTireTempText),
-                     nameof(FrontLeftBrakeTempText), nameof(FrontRightBrakeTempText), nameof(RearLeftBrakeTempText), nameof(RearRightBrakeTempText),
-                     nameof(FrontLeftTireWearText), nameof(FrontRightTireWearText), nameof(RearLeftTireWearText), nameof(RearRightTireWearText),
-                     nameof(FuelText), nameof(FuelRemainingLapsText), nameof(LapDistanceText), nameof(CurrentLapText),
-                     nameof(CurrentTireText), nameof(CurrentTireAccent), nameof(CurrentWeatherText), nameof(WeatherIconText),
-                     nameof(WeatherPrecipitationText), nameof(WeatherDetailText), nameof(AmbientText), nameof(TrackTemperatureText), nameof(ReplayLapText), nameof(ReplayElapsedText),
-                     nameof(ReplayTotalText), nameof(RealtimeTrackProgress), nameof(DurationText), nameof(SessionType) })
+        foreach (var property in TelemetryPropertyNames)
         {
             OnPropertyChanged(property);
         }
@@ -1702,6 +2403,7 @@ public partial class MainViewModel : ObservableObject
 
     private void RefreshCommands()
     {
+        ImportLatestCommand.NotifyCanExecuteChanged();
         StartRecordingCommand.NotifyCanExecuteChanged();
         EndRecordingCommand.NotifyCanExecuteChanged();
         ToggleReplayCommand.NotifyCanExecuteChanged();
@@ -1711,6 +2413,7 @@ public partial class MainViewModel : ObservableObject
         JumpToEventCommand.NotifyCanExecuteChanged();
         SaveSessionCommand.NotifyCanExecuteChanged();
         ExportDefaultCommand.NotifyCanExecuteChanged();
+        DiscardCommand.NotifyCanExecuteChanged();
         RecoverLatestCommand.NotifyCanExecuteChanged();
         OpenSelectedSessionCommand.NotifyCanExecuteChanged();
         ExportSelectedSessionCommand.NotifyCanExecuteChanged();
@@ -1756,48 +2459,20 @@ public partial class MainViewModel : ObservableObject
         }
         else
         {
-            var sectors = CalculateSectorTimes(ReplaySamples);
+            var sectors = SelectedReplayLap?.Timing?.Splits ?? [null, null, null];
             value = index >= 0 && index < sectors.Length ? sectors[index] : null;
         }
         return value is > 0 ? FormatTime(value.Value) : "--:--.---";
     }
 
-    private static double?[] CalculateSectorTimes(IReadOnlyList<TelemetrySample> samples)
-    {
-        var ordered = samples.Where(sample => sample.Quality.IsLapDistanceValid && sample.LapDistanceMeters >= 0)
-            .OrderBy(sample => sample.SessionElapsedSeconds).ToArray();
-        if (ordered.Length < 3) return [null, null, null];
-        var length = ordered.Max(sample => sample.LapDistanceMeters);
-        if (length <= 0) return [null, null, null];
-        var startDistance = ordered[0].LapDistanceMeters;
-        var normalized = ordered.Select(sample =>
-        {
-            var distance = sample.LapDistanceMeters - startDistance;
-            if (distance < 0) distance += length;
-            return (Sample: sample, Distance: distance);
-        }).ToArray();
-        var sector1End = normalized.FirstOrDefault(item => item.Distance >= length / 3d).Sample;
-        var sector2End = normalized.FirstOrDefault(item => item.Distance >= length * 2d / 3d).Sample;
-        if (sector1End is null || sector2End is null) return [null, null, null];
-        var start = ordered[0].SessionElapsedSeconds;
-        var end = ordered[^1].SessionElapsedSeconds;
-        return
-        [
-            Math.Max(0, sector1End.SessionElapsedSeconds - start),
-            Math.Max(0, sector2End.SessionElapsedSeconds - sector1End.SessionElapsedSeconds),
-            Math.Max(0, end - sector2End.SessionElapsedSeconds)
-        ];
-    }
-
     private static double CalculateFuelPerLap(IReadOnlyList<TelemetrySample> samples, IReadOnlyList<LapRecord> laps)
     {
         var consumption = new List<double>();
-        foreach (var lap in laps.Where(item => item.IsComplete))
+        foreach (var lap in laps.Where(item => item.IsComplete && item.IsValid))
         {
-            var lapSamples = samples.Where(sample => sample.LapNumber == lap.LapNumber
-                && sample.SessionElapsedSeconds >= lap.StartedAtSeconds - 0.01
-                && sample.SessionElapsedSeconds <= lap.EndedAtSeconds + 0.01
-                && sample.FuelLiters > 0).OrderBy(sample => sample.SessionElapsedSeconds).ToArray();
+            var lapSamples = LapSampleSelector.Select(samples, lap)
+                .Where(sample => sample.FuelLiters > 0)
+                .OrderBy(sample => sample.SessionElapsedSeconds).ToArray();
             if (lapSamples.Length < 2) continue;
             var used = lapSamples[0].FuelLiters - lapSamples[^1].FuelLiters;
             if (used > 0.01) consumption.Add(used);
@@ -1809,7 +2484,8 @@ public partial class MainViewModel : ObservableObject
     {
         DrivingEventType.LapStarted => "开始圈",
         DrivingEventType.LapCompleted => "完成圈",
-        DrivingEventType.BrakeStarted or DrivingEventType.PeakBrake => "刹车点",
+        DrivingEventType.BrakeStarted => "刹车点",
+        DrivingEventType.PeakBrake => "制动峰值",
         DrivingEventType.BrakeReleased => "松刹车",
         DrivingEventType.TurnIn => "入弯",
         DrivingEventType.Apex => "弯心",
@@ -1836,7 +2512,7 @@ public partial class MainViewModel : ObservableObject
 
     private static string EventValueText(DrivingEvent item) => item.Type switch
     {
-        DrivingEventType.BrakeStarted or DrivingEventType.BrakeReleased or DrivingEventType.ThrottleStarted or DrivingEventType.FullThrottle => $"{item.Value:P0}",
+        DrivingEventType.BrakeStarted or DrivingEventType.PeakBrake or DrivingEventType.BrakeReleased or DrivingEventType.ThrottleStarted or DrivingEventType.FullThrottle => $"{item.Value:P0}",
         DrivingEventType.GearShift => $"{item.Value:F0} 挡",
         DrivingEventType.AbsActivation or DrivingEventType.TcActivation => "ACTIVE",
         _ => "—"
@@ -1845,26 +2521,9 @@ public partial class MainViewModel : ObservableObject
     private static string TempRoot => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ApexTrace", "Temp");
 
-    private static string FormatTime(double seconds) => TimeSpan.FromSeconds(Math.Max(0, seconds)).ToString(seconds >= 3600 ? @"hh\:mm\:ss\.fff" : @"mm\:ss\.fff");
+    internal static string FormatTime(double seconds) => TimeSpan.FromMilliseconds(Math.Round(Math.Max(0, seconds) * 1000, MidpointRounding.AwayFromZero)).ToString(seconds >= 3600 ? @"hh\:mm\:ss\.fff" : @"mm\:ss\.fff");
 
-    private static string FormatSeconds(double? seconds) => seconds is { } value ? FormatTime(value) : "--:--.---";
-
-    private static double FirstBrakeDistance(IReadOnlyList<TelemetrySample> samples) => samples
-        .Where(sample => sample.Quality.IsLapDistanceValid && sample.LapDistanceMeters >= 0 && sample.Brake >= 0.05)
-        .Select(sample => sample.LapDistanceMeters).DefaultIfEmpty(0).First();
-
-    private static double FullThrottleRatio(IReadOnlyList<TelemetrySample> samples) => samples.Count == 0
-        ? 0
-        : samples.Count(sample => sample.Throttle >= 0.95) / (double)samples.Count;
-
-    private static double MinimumSpeed(IReadOnlyList<TelemetrySample> samples) => samples
-        .Select(sample => sample.SpeedMetersPerSecond * 3.6).DefaultIfEmpty(0).Min();
-
-    private static double ExitSpeed(IReadOnlyList<TelemetrySample> samples) => samples.LastOrDefault()?.SpeedMetersPerSecond * 3.6 ?? 0;
-
-    private static string FormatDistanceDelta(double value) => $"{value:+0.0;-0.0;0.0} m";
-    private static string FormatSpeedDelta(double value) => $"{value:+0.0;-0.0;0.0} km/h";
-    private static string DirectionHint(double value, string positive, string negative) => Math.Abs(value) < 0.001 ? "相同" : value > 0 ? positive : negative;
+    private static string FormatSeconds(double? seconds) => seconds is { } value && double.IsFinite(value) ? FormatTime(value) : "--:--.---";
 
     private static string FormatBytes(long bytes) => bytes switch
     {
@@ -1874,25 +2533,14 @@ public partial class MainViewModel : ObservableObject
         _ => $"{bytes} B"
     };
 
-    private static double CalculateObservedRate(IReadOnlyList<TelemetrySample> samples)
-    {
-        var elapsed = 0.0;
-        var intervals = 0;
-        for (var index = 1; index < samples.Count; index++)
-        {
-            var delta = samples[index].SessionElapsedSeconds - samples[index - 1].SessionElapsedSeconds;
-            if (delta <= 0 || delta > 1) continue; // Ignore pause/load resets and discontinuities.
-            elapsed += delta;
-            intervals++;
-        }
-        return elapsed > 0 ? intervals / elapsed : 0;
-    }
-
-    private static double CalculateMissingRate(IReadOnlyList<TelemetrySample> samples, double expectedHz)
+    private static double CalculateMissingRate(IReadOnlyList<TelemetrySample> samples)
     {
         var expectedIntervals = 0L;
         var missingIntervals = 0L;
-        var expectedDelta = 1 / expectedHz;
+        var intervals = samples.Zip(samples.Skip(1), (a, b) => b.SessionElapsedSeconds - a.SessionElapsedSeconds)
+            .Where(dt => dt is > 0 and <= 1).Order().ToArray();
+        if (intervals.Length == 0) return 0;
+        var expectedDelta = intervals[intervals.Length / 2];
         for (var index = 1; index < samples.Count; index++)
         {
             var delta = samples[index].SessionElapsedSeconds - samples[index - 1].SessionElapsedSeconds;
@@ -1905,9 +2553,11 @@ public partial class MainViewModel : ObservableObject
     }
 }
 
-public sealed record ReplayEventRow(string TimeText, string EventText, string PositionText, string ValueText, string Accent);
+public sealed record ReplayEventRow(string TimeText, string EventText, string PositionText, string ValueText, string Accent,
+    double SessionElapsedSeconds);
 
 public sealed record MultiLapRow(
+    int TraceId,
     int LapNumber,
     double LapTimeSeconds,
     string LapTimeText,

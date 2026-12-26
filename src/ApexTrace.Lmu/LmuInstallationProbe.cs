@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using ApexTrace.Core;
 
@@ -16,16 +17,15 @@ public sealed class LmuInstallationProbe
         var internalsHeader = Path.Combine(headerDirectory, "InternalsPlugin.hpp");
         var pluginHeader = Path.Combine(headerDirectory, "PluginObjects.hpp");
 
-        var process = FindGameProcess();
+        var processId = FindGameProcessId();
         var mainHash = HashIfPresent(sharedHeader);
         var internalsHash = HashIfPresent(internalsHeader);
         var pluginHash = HashIfPresent(pluginHeader);
-        var supported = string.Equals(mainHash, LmuHeaderLayoutV1.SharedMemoryHeaderSha256, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(internalsHash, LmuHeaderLayoutV1.InternalsHeaderSha256, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(pluginHash, LmuHeaderLayoutV1.PluginObjectsHeaderSha256, StringComparison.OrdinalIgnoreCase);
+        var supported = RuntimeInformation.ProcessArchitecture == Architecture.X64
+            && LmuHeaderLayoutV1.SupportsHeaders(mainHash, internalsHash, pluginHash);
 
         var memoryAvailable = false;
-        if (process is not null && supported)
+        if (processId is not null && supported)
         {
             memoryAvailable = LmuSharedMemoryReader.CanOpenReadOnly();
         }
@@ -33,21 +33,21 @@ public sealed class LmuInstallationProbe
         var diagnostic = !Directory.Exists(headerDirectory)
             ? "未找到官方 Support\\SharedMemoryInterface 目录。"
             : !supported
-                ? "官方 Header 哈希未被当前解析器识别；为避免盲读，实时采集已安全禁用。"
-                : process is null
-                    ? "已验证官方 Header；LMU 当前未运行，可只读导入原生 DuckDB 遥测。"
+                ? "当前程序架构或官方头文件组合未通过验证，实时采集已停用。"
+                : processId is null
+                    ? "已验证官方头文件。LMU 当前未运行，可只读导入原生 DuckDB 遥测。"
                     : !memoryAvailable
                         ? "已检测到 LMU，但 LMU_Data 尚不可读。请在 Gameplay 中启用 Plugins 并进入赛道。"
                         : "已通过只读权限打开 LMU_Data，Header 与 V1 映射匹配。";
 
         return new LmuConnectionStatus(
-            process is not null,
-            process?.Id,
+            processId is not null,
+            processId,
             memoryAvailable,
             supported,
             installationPath,
             mainHash,
-            supported ? "LMU V1 / pack=4 / x64" : "Unknown",
+            supported ? $"LMU V1 / x64 / {internalsHash[..8]}" : "Unknown",
             diagnostic);
     }
 
@@ -64,7 +64,7 @@ public sealed class LmuInstallationProbe
             .ToArray();
     }
 
-    private static Process? FindGameProcess()
+    private static int? FindGameProcessId()
     {
         foreach (var process in Process.GetProcesses())
         {
@@ -74,10 +74,14 @@ public sealed class LmuInstallationProbe
                     || process.ProcessName.Contains("Le Mans Ultimate", StringComparison.OrdinalIgnoreCase)
                     || process.MainWindowTitle.Contains("Le Mans Ultimate", StringComparison.OrdinalIgnoreCase))
                 {
-                    return process;
+                    return process.Id;
                 }
             }
             catch
+            {
+                // Processes can exit while the snapshot is being inspected.
+            }
+            finally
             {
                 process.Dispose();
             }
@@ -93,7 +97,15 @@ public sealed class LmuInstallationProbe
             return string.Empty;
         }
 
-        using var stream = File.OpenRead(path);
-        return Convert.ToHexString(SHA256.HashData(stream));
+        try
+        {
+            using var stream = File.OpenRead(path);
+            return Convert.ToHexString(SHA256.HashData(stream));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // Steam may be replacing a header. An unreadable version must not enable a reader.
+            return string.Empty;
+        }
     }
 }

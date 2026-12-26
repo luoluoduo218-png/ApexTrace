@@ -1,0 +1,119 @@
+<UserControl x:Class="ApexTrace.App.Pages.TrackLibraryPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:r="clr-namespace:ApexTrace.Rendering;assembly=ApexTrace.Rendering">
+    <UserControl.Resources>
+        <Style x:Key="RoadAction" TargetType="Button" BasedOn="{StaticResource BaseButtonStyle}">
+            <Setter Property="Padding" Value="13,8"/>
+            <Setter Property="Margin" Value="0,0,9,0"/>
+        </Style>
+        <Style x:Key="RoadNumber" TargetType="TextBlock" BasedOn="{StaticResource MetricStyle}">
+            <Setter Property="FontSize" Value="20"/>
+            <Setter Property="Margin" Value="0,3,0,14"/>
+        </Style>
+        <Style x:Key="RoadLabel" TargetType="TextBlock" BasedOn="{StaticResource LabelStyle}">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+    </UserControl.Resources>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                  VerticalContentAlignment="Stretch">
+        <Grid MinHeight="542">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*" MinHeight="300"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <DockPanel Margin="0,0,0,13">
+                <TextBlock DockPanel.Dock="Right" Text="{Binding CatalogStatus}" VerticalAlignment="Center"
+                           Foreground="{StaticResource BlueHighlightBrush}" FontWeight="SemiBold"/>
+                <TextBlock Text="3D 赛道库" Style="{StaticResource PageTitleStyle}" Margin="0"/>
+            </DockPanel>
+            <DockPanel Grid.Row="1" Margin="0,0,0,12">
+                <Button DockPanel.Dock="Right" Content="刷新" Command="{Binding RefreshLibraryCommand}"
+                        Style="{StaticResource RoadAction}" Margin="10,0,0,0"/>
+                <Button DockPanel.Dock="Right" Content="新赛道 CSV" Command="{Binding ImportTrackCommand}" CommandParameter="New"
+                        IsEnabled="{Binding CanManageRoads}" Style="{StaticResource RoadAction}" Margin="10,0,0,0"/>
+                <ComboBox DockPanel.Dock="Right" ItemsSource="{Binding TrackReferences}" Margin="10,0,0,0"
+                          SelectedItem="{Binding SelectedTrackReference, Mode=TwoWay}" DisplayMemberPath="Label"
+                          Visibility="{Binding ShowTrackReferences, Converter={StaticResource BoolToVisibility}}"
+                          Style="{StaticResource DarkComboBoxStyle}" ToolTip="切换预览的基准记录，不会改变当前回放。"/>
+                <ComboBox ItemsSource="{Binding TrackLayouts}" SelectedItem="{Binding SelectedLayout, Mode=TwoWay}"
+                          Style="{StaticResource DarkComboBoxStyle}" DisplayMemberPath="Name" FontSize="15">
+                    <ComboBox.Resources>
+                        <Style TargetType="ToggleButton"><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style>
+                    </ComboBox.Resources>
+                </ComboBox>
+            </DockPanel>
+            <Grid Grid.Row="2">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="250"/></Grid.ColumnDefinitions>
+                <Border Style="{StaticResource CardStyle}" Background="#06111C" Padding="1" ClipToBounds="True" Margin="0,0,12,0">
+                    <Grid>
+                        <r:TrackMapControl IsThreeDimensional="True" CameraMode="Overview" ShowEnvironment="True" Margin="0,12,0,38"
+                            ShowBankCoverage="{Binding IsChecked, ElementName=BankMode}"
+                            RoadPoints="{Binding PreviewRoad}" Scenery="{Binding PreviewScenery}"
+                            PitLanePaths="{Binding PreviewPitPaths}" Visibility="{Binding HasTrackPreview, Converter={StaticResource BoolToVisibility}}"/>
+                        <TextBlock Text="请选择赛道或导入边界" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource LabelStyle}">
+                                <Style.Triggers><DataTrigger Binding="{Binding HasTrackPreview}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                            </Style></TextBlock.Style>
+                        </TextBlock>
+                        <Border Background="#DF081521" CornerRadius="4" Padding="10,5" Margin="12"
+                                HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"
+                                Visibility="{Binding HasTrackPreview, Converter={StaticResource BoolToVisibility}}">
+                            <TextBlock Text="{Binding PreviewSource}" Foreground="{StaticResource BlueHighlightBrush}" FontWeight="SemiBold"/>
+                        </Border>
+                        <StackPanel HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="10,0,0,8"
+                                    Visibility="{Binding HasTrackPreview, Converter={StaticResource BoolToVisibility}}">
+                            <Border Background="#E8081521" CornerRadius="5" Padding="10,7">
+                                <StackPanel Orientation="Horizontal">
+                                    <CheckBox x:Name="BankMode" IsChecked="True" Content="横坡覆盖"
+                                              Foreground="{StaticResource TextPrimaryBrush}" VerticalContentAlignment="Center"/>
+                                    <StackPanel Orientation="Horizontal" Visibility="{Binding IsChecked, ElementName=BankMode, Converter={StaticResource BoolToVisibility}}">
+                                        <Ellipse Width="8" Height="8" Fill="#38B6FF" Margin="13,0,5,0"/><TextBlock Text="本场"/>
+                                        <Ellipse Width="8" Height="8" Fill="#39EC97" Margin="11,0,5,0"/><TextBlock Text="跨场"/>
+                                        <Ellipse Width="8" Height="8" Fill="#FFB447" Margin="11,0,5,0"/><TextBlock Text="外部"/>
+                                        <Ellipse Width="8" Height="8" Fill="#91A7BF" Margin="11,0,5,0"/><TextBlock Text="未知"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+                <Border Grid.Column="1" Style="{StaticResource CardStyle}">
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="重建长度" Style="{StaticResource RoadLabel}"/>
+                        <TextBlock Text="{Binding PreviewLength}" Style="{StaticResource RoadNumber}"/>
+                        <TextBlock Text="路面高差" Style="{StaticResource RoadLabel}"/>
+                        <TextBlock Text="{Binding PreviewHeight}" Style="{StaticResource RoadNumber}"/>
+                        <TextBlock Text="横坡覆盖" Style="{StaticResource RoadLabel}"/>
+                        <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left">
+                            <TextBlock Text="{Binding PreviewBank}" Style="{StaticResource RoadNumber}" Foreground="{StaticResource BlueHighlightBrush}"/>
+                        </Viewbox>
+                        <TextBlock Text="本场边界观测 · 左 / 右" Style="{StaticResource RoadLabel}"/>
+                        <TextBlock Text="{Binding PreviewCoverage}" Style="{StaticResource RoadNumber}"/>
+                        <TextBlock Text="记录 / 补充场次 / 改善点数" Style="{StaticResource RoadLabel}"/>
+                        <TextBlock Text="{Binding PreviewHistory}" Style="{StaticResource RoadNumber}" Margin="0,3,0,0"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+            <Border Style="{StaticResource CardStyle}" Grid.Row="3" Margin="0,12,0,0" Padding="15,12">
+                <StackPanel>
+                    <TextBlock Text="{Binding PreviewStatus}" FontSize="13" TextWrapping="Wrap" FontWeight="SemiBold"/>
+                    <TextBlock Text="新记录会更新同布局赛道。CSV 需包含左右边界，OBJ 的 road 路面应与 LMU 或配套 CSV 使用同一坐标系。"
+                               Margin="0,5,0,12" Style="{StaticResource RoadLabel}"/>
+                    <WrapPanel IsEnabled="{Binding CanManageRoads}">
+                        <Button Content="导入边界或模型" Command="{Binding ImportTrackCommand}" CommandParameter="Current"
+                                IsEnabled="{Binding HasSelectedLayout}" Style="{StaticResource PrimaryButtonStyle}" Padding="13,8" Margin="0,0,9,0"/>
+                        <Button Content="导出模板" Command="{Binding ExportTrackTemplateCommand}" Style="{StaticResource RoadAction}" IsEnabled="{Binding HasSelectedLayout}"/>
+                        <Button Content="打开来源目录" Command="{Binding OpenTrackFolderCommand}" Style="{StaticResource RoadAction}" ToolTip="{Binding TrackSourceDirectory}"/>
+                        <CheckBox Content="启用外部几何" IsChecked="{Binding UseExternalRoads, Mode=TwoWay}"
+                                  Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center" VerticalContentAlignment="Center" Margin="5,0,0,0"/>
+                    </WrapPanel>
+                    <TextBlock Text="{Binding TrackOperation}" Foreground="{StaticResource WarningAmberBrush}" TextWrapping="Wrap"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </ScrollViewer>
+</UserControl>

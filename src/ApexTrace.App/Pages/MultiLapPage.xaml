@@ -146,21 +146,27 @@
                             <TextBlock Text="最快圈" Style="{StaticResource LabelStyle}" FontSize="10" Margin="0,0,14,0" />
                             <Rectangle Width="24" Height="2" Fill="#7B8796" RadiusX="2" Margin="0,0,6,0" />
                             <TextBlock Text="无效圈" Style="{StaticResource LabelStyle}" FontSize="10" />
+                            <Button Content="⏯  回放" Command="{Binding ToggleReplayCommand}" Style="{StaticResource IconButtonStyle}" Padding="9,3" Margin="14,0,0,0" />
                         </StackPanel>
                     </Grid>
 
                     <Border Grid.Row="1" Background="#07111D" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1">
-                        <r:TrackCanvasControl TrackPoints="{Binding TrackPoints}"
-                                              LapTraces="{Binding MultiLapTraces}"
-                                              SelectedLapNumber="{Binding SelectedMultiLapNumber}"
-                                              CurrentProgress="{Binding ReplayProgress}" />
+                        <r:TrackMapControl RoadPoints="{Binding TrackPoints}" Scenery="{Binding ReviewScenery}"
+                                           TrackPoints="{Binding TrackPoints}"
+                                           LapTraces="{Binding MultiLapTraces}"
+                                           SelectedLapTraceId="{Binding SelectedMultiLapTraceId}"
+                                           FastestLapPoints="{Binding FastestLapPoints}"
+                                           CurrentProgress="{Binding ReplayProgress}"
+                                           FastestLapProgress="{Binding MultiLapFastestLapProgress}"
+                                           CameraResetToken="{Binding CameraResetToken}"
+                                           CameraMode="Overview" />
                     </Border>
 
                     <Grid Grid.Row="2" Margin="16,0">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <TextBlock Text="●" Foreground="{StaticResource PrimaryBlueBrush}" FontSize="11" Margin="0,0,7,0" />
-                            <TextBlock Text="有效圈实线叠加 · 无效圈灰色虚线 · 双击复位视图" Style="{StaticResource LabelStyle}" FontSize="11" />
+                            <TextBlock Text="{Binding TrackDataStatusText}" Foreground="{StaticResource WarningAmberBrush}" FontSize="11" TextTrimming="CharacterEllipsis" MaxWidth="680" ToolTip="{Binding TrackDataDiagnostic}" />
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                             <TextBlock Text="来源  " Style="{StaticResource LabelStyle}" FontSize="11" />

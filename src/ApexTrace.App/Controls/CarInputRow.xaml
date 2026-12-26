@@ -1,0 +1,35 @@
+<UserControl x:Class="ApexTrace.App.Controls.CarInputRow"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <Style TargetType="TextBlock">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+            <Setter Property="FontFamily" Value="Segoe UI"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="#F4F9FF"/>
+        </Style>
+    </UserControl.Resources>
+    <StackPanel Height="25" Orientation="Horizontal">
+        <Border Width="4" Height="16" CornerRadius="2" Background="{Binding Foreground, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+        <TextBlock Width="44" TextAlignment="Center" Text="{Binding Tag, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+        <TextBlock x:Name="Speed" Width="54" TextAlignment="Center" FontSize="16"/>
+        <TextBlock x:Name="Gear" Width="43" TextAlignment="Center" FontSize="16"/>
+        <Grid Width="62" Height="19" Margin="3,0">
+            <Border Background="#253849" CornerRadius="3"/>
+            <Border Background="#107354" CornerRadius="3">
+                <Border.RenderTransform><ScaleTransform x:Name="GasFill" ScaleX="0"/></Border.RenderTransform>
+            </Border>
+            <TextBlock x:Name="Gas" FontSize="12"/>
+        </Grid>
+        <Grid Width="62" Height="19" Margin="3,0">
+            <Border Background="#253849" CornerRadius="3"/>
+            <Border Background="#AA3645" CornerRadius="3">
+                <Border.RenderTransform><ScaleTransform x:Name="BrakeFill" ScaleX="0"/></Border.RenderTransform>
+            </Border>
+            <TextBlock x:Name="Brake" FontSize="12"/>
+        </Grid>
+    </StackPanel>
+</UserControl>

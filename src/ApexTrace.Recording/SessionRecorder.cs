@@ -35,6 +35,7 @@ public sealed class SessionRecorder : IAsyncDisposable
     public long SampleCount => Interlocked.Read(ref _sampleCount);
     public long QueueDepth => Interlocked.Read(ref _queueDepth);
     public string? SessionDirectory => _sessionDirectory;
+    private bool _pendingReview;
 
     public async Task<string> StartAsync(string tempRoot, SessionMetadata metadata, CancellationToken cancellationToken = default)
     {
@@ -58,7 +59,18 @@ public sealed class SessionRecorder : IAsyncDisposable
             headerHash = _headerHash,
             state = "Recording"
         }, cancellationToken);
-        _writerTask = WriteLoopAsync(_cts.Token);
+        // Never serialize high-rate telemetry on a WPF synchronization context.
+        _writerTask = Task.Run(async () =>
+        {
+            try { await WriteLoopAsync(_cts.Token).ConfigureAwait(false); }
+            catch (Exception ex)
+            {
+                // A failed writer must also release a producer waiting on a full
+                // channel while the last accepted LMU frames are draining.
+                _channel.Writer.TryComplete(ex);
+                throw;
+            }
+        });
         return _sessionDirectory;
     }
 
@@ -68,6 +80,7 @@ public sealed class SessionRecorder : IAsyncDisposable
         {
             throw new InvalidOperationException("Recorder has not been started.");
         }
+        if (_writerTask.IsFaulted) await _writerTask.ConfigureAwait(false);
 
         Interlocked.Increment(ref _queueDepth);
         try
@@ -92,6 +105,26 @@ public sealed class SessionRecorder : IAsyncDisposable
         await _writerTask.WaitAsync(cancellationToken);
         await WriteCheckpointAsync("ReviewPending", cancellationToken);
         _writerTask = null;
+        _pendingReview = true;
+    }
+
+    /// <summary>Only retire this recorder's closed spool, after a successful
+    /// save/export or an explicit discard. Recovered folders are never adopted.</summary>
+    public bool RetirePending(string tempRoot, Guid sessionId)
+    {
+        if (!_pendingReview || _writerTask != null || sessionId != _sessionId || _sessionDirectory == null)
+            return false;
+        var expected = Path.GetFullPath(Path.Combine(tempRoot, sessionId.ToString("N")));
+        var directory = new DirectoryInfo(_sessionDirectory);
+        if (!string.Equals(directory.FullName, expected, StringComparison.Ordinal) || !directory.Exists ||
+            directory.Attributes.HasFlag(FileAttributes.ReparsePoint)) return false;
+        string[] names = ["samples.ndjson", "checkpoint.json", "manifest.partial.json"];
+        if (directory.EnumerateFileSystemInfos().Any(info => !names.Contains(info.Name) ||
+            (info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)) return false;
+        foreach (var name in names) File.Delete(Path.Combine(expected, name));
+        directory.Delete();
+        _pendingReview = false;
+        return true;
     }
 
     public async Task WriteCheckpointAsync(string state = "Recording", CancellationToken cancellationToken = default)

@@ -1,0 +1,320 @@
+<UserControl x:Class="ApexTrace.App.Pages.CoachPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:app="clr-namespace:ApexTrace.App"
+    xmlns:controls="clr-namespace:ApexTrace.App.Controls"
+    xmlns:r="clr-namespace:ApexTrace.Rendering;assembly=ApexTrace.Rendering">
+    <UserControl.Resources>
+        <app:TimeDifferenceBrushConverter x:Key="DeltaInk"/>
+        <Style x:Key="Small" TargetType="Button" BasedOn="{StaticResource BaseButtonStyle}">
+            <Setter Property="Padding" Value="11,7"/>
+        </Style>
+        <Style x:Key="Pill" TargetType="RadioButton" BasedOn="{StaticResource SegmentRadioButtonStyle}">
+            <Setter Property="Padding" Value="10,5"/>
+        </Style>
+        <Style x:Key="Text" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="LineHeight" Value="20"/>
+            <Setter Property="Foreground" Value="#DFEAF5"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="Hint" TargetType="TextBlock" BasedOn="{StaticResource Text}">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="#A4B6C8"/>
+            <Setter Property="LineHeight" Value="18"/>
+        </Style>
+        <Style x:Key="Heading" TargetType="TextBlock" BasedOn="{StaticResource Text}">
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontSize" Value="16"/>
+            <Setter Property="LineHeight" Value="22"/>
+            <Setter Property="Foreground" Value="#F2F6FC"/>
+        </Style>
+        <Style x:Key="Caption" TargetType="TextBlock" BasedOn="{StaticResource Text}">
+            <Setter Property="Foreground" Value="#82C0FF"/>
+            <Setter Property="Margin" Value="0,13,0,3"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+        <Style x:Key="Readout" TargetType="TextBlock" BasedOn="{StaticResource Heading}">
+            <Setter Property="Margin" Value="0,1,0,0"/>
+            <Setter Property="TextWrapping" Value="NoWrap"/>
+            <Setter Property="FontSize" Value="15"/>
+        </Style>
+        <Style x:Key="DrillItem" TargetType="ListBoxItem" BasedOn="{StaticResource LibrarySessionItemStyle}">
+            <Setter Property="Margin" Value="0,2,0,3"/>
+            <Setter Property="Padding" Value="10,8"/>
+        </Style>
+    </UserControl.Resources>
+    <Grid>
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+        <DockPanel Margin="0,0,0,12">
+            <TextBlock Text="驾驶教练" Style="{StaticResource PageTitleStyle}" VerticalAlignment="Center" Margin="0,0,22,0"/>
+            <Button DockPanel.Dock="Right" Content="导出复盘报告" Command="{Binding ExportReportCommand}" IsEnabled="{Binding CanReport}"
+                    Style="{StaticResource Small}" Margin="10,0,0,0"/>
+            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                <RadioButton Content="弯道练习" IsChecked="{Binding IsDrillMode, Mode=TwoWay}" Padding="20,8" Style="{StaticResource SegmentRadioButtonStyle}"/>
+                <RadioButton Content="个人目标线" IsChecked="{Binding IsTargetMode, Mode=TwoWay}" Padding="20,8" Style="{StaticResource SegmentRadioButtonStyle}"/>
+            </StackPanel>
+            <TextBlock Text="{Binding ReportMessage}" ToolTip="{Binding ReportMessage}" VerticalAlignment="Center" HorizontalAlignment="Right" Style="{StaticResource LabelStyle}" Margin="12,0" TextTrimming="CharacterEllipsis"/>
+        </DockPanel>
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="59*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="41*"/></Grid.ColumnDefinitions>
+            <Grid Visibility="{Binding HasPractice, Converter={StaticResource BoolToVisibility}}">
+                <Grid.RowDefinitions><RowDefinition Height="1.7*"/><RowDefinition Height="10"/><RowDefinition Height="*" MinHeight="195"/></Grid.RowDefinitions>
+                <Border Style="{StaticResource CardStyle}" Padding="11,8,11,10">
+                    <Grid>
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <DockPanel Margin="0,0,0,7">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <RadioButton Content="2D" IsChecked="{Binding UseTwoDimensionalMaps, Mode=TwoWay}" GroupName="Dim" Style="{StaticResource Pill}"/>
+                                <RadioButton Content="3D" IsChecked="{Binding UseThreeDimensionalMaps, Mode=TwoWay}" GroupName="Dim" Style="{StaticResource Pill}"/>
+                                <RadioButton x:Name="Overhead" Content="俯视" GroupName="Camera" Style="{StaticResource Pill}" IsChecked="True" Margin="8,0,0,0"/>
+                                <RadioButton x:Name="Follow" Content="追车" GroupName="Camera" Style="{StaticResource Pill}" IsEnabled="{Binding UseThreeDimensionalMaps}"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse Width="8" Height="8" Fill="#50ACFF" Margin="3,0,4,0"/>
+                                <ComboBox ItemsSource="{Binding CoachLapChoices}" SelectedItem="{Binding CoachCurrentLap, Mode=TwoWay}"
+                                          Style="{StaticResource DarkComboBoxStyle}" MinHeight="30" Padding="7,5" VerticalAlignment="Center">
+                                    <ComboBox.ItemTemplate><DataTemplate>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{Binding LapNumber, StringFormat=L{0}}" Foreground="#7DC1FF" FontWeight="SemiBold"/>
+                                            <TextBlock Text="{Binding LapTimeSeconds, Converter={StaticResource SecondsToLapTime}}" Margin="8,0,0,0"/>
+                                        </StackPanel>
+                                    </DataTemplate></ComboBox.ItemTemplate>
+                                </ComboBox>
+                                <StackPanel Orientation="Horizontal" Visibility="{Binding HasPair, Converter={StaticResource BoolToVisibility}}" Margin="12,0,0,0">
+                                    <Ellipse Width="8" Height="8" Fill="#FFAD4A" Margin="0,0,5,0"/>
+                                    <TextBlock Text="{Binding PracticeReferenceLabel}" Foreground="#FFBC68" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </DockPanel>
+                        <r:TrackMapControl x:Name="PracticeMap" Grid.Row="1" RoadPoints="{Binding TrackPoints}" Scenery="{Binding ReviewScenery}"
+                                           PitLanePaths="{Binding PitLanePaths}" TrackPoints="{Binding PracticePlot.CurrentPoints}"
+                                           ReferencePoints="{Binding PracticePlot.ReferencePoints}" FocusPoints="{Binding PracticePlot.FocusPoints}"
+                                           CurrentProgress="{Binding PracticeProgress}" ReferenceProgress="{Binding PracticeReferenceProgress}"
+                                           CameraResetToken="{Binding CameraResetToken}" ReferenceColor="#FFAD4A">
+                            <r:TrackMapControl.Style>
+                                <Style TargetType="r:TrackMapControl" BasedOn="{StaticResource {x:Type r:TrackMapControl}}">
+                                    <Setter Property="CameraMode" Value="Overview"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsChecked, ElementName=Follow}" Value="True"><Setter Property="CameraMode" Value="Chase"/></DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </r:TrackMapControl.Style>
+                        </r:TrackMapControl>
+                        <Border Grid.Row="1" Visibility="{Binding IsPracticeGap, Converter={StaticResource BoolToVisibility}}" Background="#DB08131F" IsHitTestVisible="False">
+                            <TextBlock Text="该位置有缺口，拖动下方曲线继续" Foreground="#FFCA84" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <DockPanel Grid.Row="2" Margin="0,10,0,0">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <RadioButton Content="0.5×" GroupName="Rate" x:Name="Slow" Style="{StaticResource Pill}" Padding="9,5"/>
+                                <RadioButton Content="1×" GroupName="Rate" IsChecked="True" Style="{StaticResource Pill}" Padding="9,5"/>
+                                <Button x:Name="Play" Click="Play_OnClick" Content="循环播放" Margin="9,0,0,0" Style="{StaticResource PrimaryButtonStyle}" Padding="13,6"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <Button Click="Reset_OnClick" Style="{StaticResource Small}" Padding="10,5">
+                                    <Path Data="M4,3 V19 M19,3 L8,11 19,19 Z" Stroke="#B5C8DC" StrokeThickness="1.6" Width="13" Height="14" Stretch="Uniform" ToolTip="返回起点"/>
+                                </Button>
+                                <TextBlock Text="{Binding PracticeDistance}" FontSize="15" FontWeight="SemiBold" Margin="11,0,8,0" VerticalAlignment="Center"/>
+                                <Button Click="Focus_OnClick" Content="动作位置" Style="{StaticResource Small}" Padding="9,5" Visibility="{Binding IsDrillMode, Converter={StaticResource BoolToVisibility}}"/>
+                                <TextBlock Text="{Binding CurrentPart.Label}" Foreground="#FFBC68" VerticalAlignment="Center" Visibility="{Binding IsTargetMode, Converter={StaticResource BoolToVisibility}}"/>
+                            </StackPanel>
+                        </DockPanel>
+                    </Grid>
+                </Border>
+                <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="12,10,12,8">
+                    <Grid>
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <UniformGrid Columns="4" Margin="3,0,0,7">
+                            <StackPanel>
+                                <TextBlock Text="区间时间差" Style="{StaticResource Hint}"/>
+                                <TextBlock Text="{Binding PracticeDeltaText}" Foreground="{Binding PracticeDelta, Converter={StaticResource DeltaInk}}" Style="{StaticResource Readout}"/>
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Text="实跑车速" Style="{StaticResource Hint}"/>
+                                <TextBlock Text="{Binding PracticeSpeed}" Foreground="#74B9FF" Style="{StaticResource Readout}"/>
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Text="刹车" Style="{StaticResource Hint}"/>
+                                <TextBlock Text="{Binding PracticeBrake}" Foreground="#FF746E" Style="{StaticResource Readout}"/>
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Text="油门" Style="{StaticResource Hint}"/>
+                                <TextBlock Text="{Binding PracticeThrottle}" Foreground="#38DFA3" Style="{StaticResource Readout}"/>
+                            </StackPanel>
+                        </UniformGrid>
+                        <controls:PracticeChart x:Name="Graph" Grid.Row="1" Data="{Binding PracticePlot}" Distance="{Binding PracticeMeters}" Seek="Graph_Seek"/>
+                        <TextBlock Grid.Row="2" Text="{Binding PracticeChartHint}" Style="{StaticResource Hint}" Margin="2,5,0,0"/>
+                    </Grid>
+                </Border>
+            </Grid>
+            <Border Visibility="{Binding ShowPracticePrompt, Converter={StaticResource BoolToVisibility}}" Style="{StaticResource CardStyle}">
+                <Grid>
+                    <r:TrackMapControl RoadPoints="{Binding TrackPoints}" TrackPoints="{Binding HomeTrackPoints}" Scenery="{Binding ReviewScenery}" CameraMode="Overview" Opacity=".4"/>
+                    <Border Background="#ED071422" Padding="20" CornerRadius="8" MaxWidth="405" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="17">
+                        <StackPanel>
+                            <TextBlock Text="{Binding PracticePrompt}" Style="{StaticResource Text}" Margin="0,0,0,14"/>
+                            <WrapPanel>
+                                <Button Content="打开记录库" Style="{StaticResource Small}" Command="{Binding NavigateCommand}" CommandParameter="{x:Static app:PageKind.Library}"/>
+                                <Button Content="个人目标线" Style="{StaticResource Small}" Command="{Binding OpenCoachCommand}" CommandParameter="Target"
+                                        Visibility="{Binding HasTarget, Converter={StaticResource BoolToVisibility}}" Margin="8,0,0,0"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </Border>
+            <Grid Grid.Column="2" Visibility="{Binding IsDrillMode, Converter={StaticResource BoolToVisibility}}">
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+                <Border Style="{StaticResource CardStyle}" Padding="13,11" Margin="0,0,0,10">
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,5">
+                            <Border DockPanel.Dock="Right" CornerRadius="4" Background="#14314A" Padding="9,3" VerticalAlignment="Top" Margin="8,0,0,0">
+                                <TextBlock Text="{Binding CoachBadge}" Foreground="#93CBFF" FontWeight="SemiBold"/>
+                            </Border>
+                            <TextBlock Text="{Binding Practice.Coach.Summary}" Style="{StaticResource Heading}" FontSize="15" ToolTip="{Binding Practice.Coach.NextStep}"/>
+                        </DockPanel>
+                        <ListBox ItemsSource="{Binding Drills}" SelectedItem="{Binding SelectedDrill}" Style="{StaticResource FlatListBoxStyle}" MaxHeight="132"
+                                 ItemContainerStyle="{StaticResource DrillItem}" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto">
+                            <ListBox.ItemTemplate><DataTemplate>
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Loss}" FontSize="14" FontWeight="SemiBold" Foreground="#FF8881" VerticalAlignment="Center" Margin="5,0,0,0"/>
+                                    <TextBlock Text="{Binding Number}" Foreground="#7DB7EC" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,11,0"/>
+                                    <TextBlock Text="{Binding Zone}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                    <TextBlock Text="{Binding Card.Title}" TextTrimming="CharacterEllipsis" Foreground="#BBD0E6" VerticalAlignment="Center"/>
+                                </DockPanel>
+                            </DataTemplate></ListBox.ItemTemplate>
+                        </ListBox>
+                    </DockPanel>
+                </Border>
+                <Border Grid.Row="1" Style="{StaticResource CardStyle}" Padding="15,13" Visibility="{Binding HasDrills, Converter={StaticResource BoolToVisibility}}">
+                    <DockPanel>
+                        <WrapPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                            <Button Content="同段对比" Command="{Binding CompareDrillCommand}" IsEnabled="{Binding CanCompareDrill}" Style="{StaticResource PrimaryButtonStyle}" Padding="15,7" Margin="0,0,8,0"/>
+                            <Button Content="回放证据圈" Command="{Binding ReplayPracticeCommand}" Style="{StaticResource Small}"/>
+                        </WrapPanel>
+                        <ScrollViewer x:Name="PracticeNotes" VerticalScrollBarVisibility="Auto">
+                            <StackPanel Margin="0,0,4,0">
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Right" Margin="7,0,0,0">
+                                        <TextBlock Text="{Binding DrillLossLabel}" Style="{StaticResource Hint}" HorizontalAlignment="Right"/>
+                                        <TextBlock Text="{Binding DrillDelta}" Style="{StaticResource Heading}" FontSize="18" Foreground="#FF847F" HorizontalAlignment="Right"/>
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding SelectedDrill.Range}" Style="{StaticResource Hint}"/>
+                                        <TextBlock Text="{Binding SelectedDrill.Card.Metric}" Style="{StaticResource Heading}" FontSize="19" LineHeight="25"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <Border Background="#112B44" CornerRadius="6" Padding="12,9" Margin="0,12,0,0">
+                                    <StackPanel>
+                                        <TextBlock Text="下一圈只练一项" Style="{StaticResource Caption}" Margin="0,0,0,3" Visibility="{Binding HasRepeatedEvidence, Converter={StaticResource BoolToVisibility}}"/>
+                                        <TextBlock Text="{Binding SelectedDrill.Card.Practice}" Style="{StaticResource Text}"/>
+                                    </StackPanel>
+                                </Border>
+                                <TextBlock Text="如何验证" Style="{StaticResource Caption}"/>
+                                <TextBlock Text="{Binding SelectedDrill.Card.Validation}" Style="{StaticResource Text}"/>
+                                <TextBlock Text="实跑证据" Style="{StaticResource Caption}"/>
+                                <ItemsControl ItemsSource="{Binding SelectedDrill.Card.Evidence}">
+                                    <ItemsControl.ItemTemplate><DataTemplate>
+                                        <TextBlock Text="{Binding}" Style="{StaticResource Hint}" Margin="0,0,0,5"/>
+                                    </DataTemplate></ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </DockPanel>
+                </Border>
+                <Border Grid.Row="1">
+                    <Border.Style>
+                        <Style TargetType="Border" BasedOn="{StaticResource CardStyle}">
+                            <Style.Triggers><DataTrigger Binding="{Binding HasDrills}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <StackPanel>
+                        <TextBlock Text="下一组练习" Style="{StaticResource Heading}"/>
+                        <TextBlock Text="{Binding Practice.Coach.NextStep}" Style="{StaticResource Text}" Margin="0,12,0,0"/>
+                        <TextBlock Text="{Binding Diagnosis.Conditions}" Style="{StaticResource Hint}" Margin="0,12,0,15"/>
+                        <Button Content="本场诊断" Style="{StaticResource Small}" HorizontalAlignment="Left" Command="{Binding OpenSetupCommand}"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+            <Border Grid.Column="2" Style="{StaticResource CardStyle}" Padding="15" Visibility="{Binding IsTargetMode, Converter={StaticResource BoolToVisibility}}">
+                <DockPanel>
+                    <WrapPanel DockPanel.Dock="Bottom" Margin="0,12,0,0" Visibility="{Binding HasPractice, Converter={StaticResource BoolToVisibility}}">
+                        <Button Content="回放来源圈" Command="{Binding ReplayPracticeCommand}" CommandParameter="Source" IsEnabled="{Binding CanReplaySource}" Style="{StaticResource PrimaryButtonStyle}" Padding="13,7" Margin="0,0,8,0"/>
+                        <Button Content="对比实跑圈" Command="{Binding CompareDrillCommand}" IsEnabled="{Binding CanCompareDrill}" Style="{StaticResource Small}"/>
+                    </WrapPanel>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="0,0,3,0">
+                            <Border CornerRadius="6" Background="#112B44" Padding="13,11">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding TargetBadge}" Style="{StaticResource Text}" FontWeight="SemiBold" Foreground="#FFBC68"/>
+                                        <TextBlock Text="个人目标线" Style="{StaticResource Text}" Foreground="#A8C5DF"/>
+                                    </DockPanel>
+                                    <TextBlock Text="{Binding TargetLapTime}" FontSize="29" FontWeight="SemiBold" Foreground="#F3F9FF" Margin="0,3,0,9"/>
+                                    <UniformGrid Columns="2">
+                                        <StackPanel>
+                                            <TextBlock Text="本段实跑最快" Style="{StaticResource Hint}"/>
+                                            <Button HorizontalAlignment="Left" Cursor="Hand" Command="{Binding SelectStintBestCommand}" IsEnabled="{Binding HasTarget}" ToolTip="选择本段最快圈">
+                                                <Button.Template><ControlTemplate TargetType="Button"><ContentPresenter/></ControlTemplate></Button.Template>
+                                                <TextBlock Text="{Binding RunFastestTime}" Style="{StaticResource Readout}" Foreground="#73D9B3"/>
+                                            </Button>
+                                        </StackPanel>
+                                        <StackPanel>
+                                            <TextBlock Text="分段理论值" Style="{StaticResource Hint}"/>
+                                            <TextBlock Text="{Binding RunTheoryTime}" Style="{StaticResource Readout}"/>
+                                        </StackPanel>
+                                    </UniformGrid>
+                                    <TextBlock Text="{Binding FastestNote}" Foreground="#FFC67E" Margin="0,5,0,0">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource Hint}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding FastestNote}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </StackPanel>
+                            </Border>
+                            <TextBlock Text="{Binding Practice.Target.Diagnostic}" Style="{StaticResource Text}" Margin="0,11,0,6"/>
+                            <TextBlock Text="{Binding TargetNote}" Style="{StaticResource Hint}" Visibility="{Binding HasTarget, Converter={StaticResource BoolToVisibility}}"/>
+                            <StackPanel Visibility="{Binding HasTarget, Converter={StaticResource BoolToVisibility}}">
+                                <DockPanel Margin="0,13,0,0">
+                                    <TextBlock Text="基准圈" Style="{StaticResource Hint}" MinWidth="80"/>
+                                    <TextBlock Text="{Binding TargetAnchorText}" Style="{StaticResource Text}"/>
+                                </DockPanel>
+                                <DockPanel Margin="0,5,0,0">
+                                    <TextBlock Text="候选圈" Style="{StaticResource Hint}" MinWidth="80"/>
+                                    <TextBlock Text="{Binding TargetLapList}" Style="{StaticResource Text}"/>
+                                </DockPanel>
+                                <TextBlock Text="走线来源" Style="{StaticResource Caption}"/>
+                                <ItemsControl ItemsSource="{Binding LineParts}">
+                                    <ItemsControl.ItemTemplate><DataTemplate>
+                                        <Button Click="Segment_OnClick" HorizontalContentAlignment="Stretch" Padding="0" Margin="0,2" Cursor="Hand">
+                                            <Button.Template>
+                                                <ControlTemplate TargetType="Button">
+                                                    <Border x:Name="Part" Background="#0E2033" BorderBrush="#23394E" BorderThickness="1" Padding="10,8" CornerRadius="5">
+                                                        <ContentPresenter HorizontalAlignment="Stretch"/>
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Part" Property="BorderBrush" Value="#549ADD"/></Trigger>
+                                                        <DataTrigger Binding="{Binding Segment.IsTransition}" Value="True"><Setter TargetName="Part" Property="Background" Value="#342C21"/></DataTrigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Button.Template>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="1.2*"/><ColumnDefinition Width="1.7*"/><ColumnDefinition Width="1.1*"/></Grid.ColumnDefinitions>
+                                                <TextBlock Text="{Binding Label}" Foreground="#FFC87D" FontWeight="SemiBold"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding Span}" Foreground="#BFD1E2"/>
+                                                <TextBlock Grid.Column="2" Text="{Binding Time}" HorizontalAlignment="Right"/>
+                                            </Grid>
+                                        </Button>
+                                    </DataTemplate></ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock Text="{Binding TargetComparisonNote}" Style="{StaticResource Hint}" Margin="0,12,0,0"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

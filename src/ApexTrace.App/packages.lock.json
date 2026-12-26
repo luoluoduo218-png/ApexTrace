@@ -593,6 +593,7 @@
         "type": "Project",
         "dependencies": {
           "ApexTrace.Core": "[1.0.0, )",
+          "ApexTrace.Track": "[1.0.0, )",
           "SkiaSharp.Views.WPF": "[3.119.4, )"
         }
       },
@@ -605,6 +606,7 @@
       "apextrace.storage": {
         "type": "Project",
         "dependencies": {
+          "ApexTrace.Analysis": "[1.0.0, )",
           "ApexTrace.Core": "[1.0.0, )",
           "ApexTrace.Recording": "[1.0.0, )",
           "ApexTrace.Track": "[1.0.0, )",

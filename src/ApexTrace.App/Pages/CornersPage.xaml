@@ -19,7 +19,7 @@
                 </Grid>
             </Border>
             <Grid Grid.Column="1"><Grid.RowDefinitions><RowDefinition Height="1.15*"/><RowDefinition Height="210"/></Grid.RowDefinitions>
-                <Border Style="{StaticResource CardStyle}" Margin="0,0,0,10"><Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions><TextBlock Text="{Binding SelectedCornerTitle}" FontSize="17" FontWeight="SemiBold"/><r:TrackCanvasControl Grid.Row="1" TrackPoints="{Binding SelectedCornerTrackPoints}" Margin="0,12,0,0"/></Grid></Border>
+                <Border Style="{StaticResource CardStyle}" Margin="0,0,0,10"><Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions><TextBlock Text="{Binding SelectedCornerTitle}" FontSize="17" FontWeight="SemiBold"/><r:TrackMapControl Grid.Row="1" TrackPoints="{Binding SelectedCornerTrackPoints}" CameraMode="Overview" Margin="0,12,0,0"/></Grid></Border>
                 <Border Grid.Row="1" Style="{StaticResource CardStyle}"><StackPanel><TextBlock Text="本弯相对最佳圈" Style="{StaticResource LabelStyle}"/><TextBlock Text="{Binding SelectedCornerLossText}" FontSize="34" Foreground="{StaticResource WarningAmberBrush}" Margin="0,8"/><TextBlock Text="进弯 → 弯心最低 → 出弯" FontWeight="SemiBold" Margin="0,4"/><TextBlock Text="{Binding SelectedCornerSpeedText}" Foreground="{StaticResource BlueHighlightBrush}" FontSize="17"/><TextBlock Text="正值表示当前圈在这个距离区间更慢。弯道边界由方向信号自动推断，可用于定位，不等同官方弯号。" TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,12,0,0"/></StackPanel></Border>
             </Grid>
         </Grid>

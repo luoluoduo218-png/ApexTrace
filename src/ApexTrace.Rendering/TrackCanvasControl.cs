@@ -11,36 +11,67 @@ public sealed class TrackCanvasControl : SKElement
 {
     public static readonly DependencyProperty TrackPointsProperty = DependencyProperty.Register(
         nameof(TrackPoints), typeof(IReadOnlyList<TrackPoint>), typeof(TrackCanvasControl),
-        new FrameworkPropertyMetadata(Array.Empty<TrackPoint>(), FrameworkPropertyMetadataOptions.AffectsRender, (_, _) => { }));
+        new FrameworkPropertyMetadata(Array.Empty<TrackPoint>(), FrameworkPropertyMetadataOptions.AffectsRender, OnStaticMapChanged));
+
+    public static readonly DependencyProperty RoadPointsProperty = DependencyProperty.Register(
+        nameof(RoadPoints), typeof(IReadOnlyList<TrackPoint>), typeof(TrackCanvasControl),
+        new FrameworkPropertyMetadata(Array.Empty<TrackPoint>(), FrameworkPropertyMetadataOptions.AffectsRender, OnStaticMapChanged));
+
+    public static readonly DependencyProperty FocusPointsProperty = DependencyProperty.Register(
+        nameof(FocusPoints), typeof(IReadOnlyList<TrackPoint>), typeof(TrackCanvasControl),
+        new FrameworkPropertyMetadata(Array.Empty<TrackPoint>(), (control, _) => ((TrackCanvasControl)control).FitToView()));
+
+    public static readonly DependencyProperty PitLanePathsProperty = DependencyProperty.Register(
+        nameof(PitLanePaths), typeof(IReadOnlyList<IReadOnlyList<TrackPoint>>), typeof(TrackCanvasControl),
+        new FrameworkPropertyMetadata(Array.Empty<IReadOnlyList<TrackPoint>>(),
+            FrameworkPropertyMetadataOptions.AffectsRender, OnStaticMapChanged));
+
+    public static readonly DependencyProperty DynamicTrackPointsProperty = DependencyProperty.Register(
+        nameof(DynamicTrackPoints), typeof(IReadOnlyList<TrackPoint>), typeof(TrackCanvasControl),
+        new FrameworkPropertyMetadata(Array.Empty<TrackPoint>(), FrameworkPropertyMetadataOptions.AffectsRender, OnDynamicMapChanged));
+
+    public static readonly DependencyProperty CurrentPointProperty = DependencyProperty.Register(
+        nameof(CurrentPoint), typeof(TrackPoint), typeof(TrackCanvasControl),
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
 
     public static readonly DependencyProperty ReferencePointsProperty = DependencyProperty.Register(
         nameof(ReferencePoints), typeof(IReadOnlyList<TrackPoint>), typeof(TrackCanvasControl),
-        new FrameworkPropertyMetadata(Array.Empty<TrackPoint>(), FrameworkPropertyMetadataOptions.AffectsRender, (_, _) => { }));
+        new FrameworkPropertyMetadata(Array.Empty<TrackPoint>(), FrameworkPropertyMetadataOptions.AffectsRender, OnStaticMapChanged));
 
     public static readonly DependencyProperty LapTracesProperty = DependencyProperty.Register(
         nameof(LapTraces), typeof(IReadOnlyList<LapTrace>), typeof(TrackCanvasControl),
-        new FrameworkPropertyMetadata(Array.Empty<LapTrace>(), FrameworkPropertyMetadataOptions.AffectsRender, (_, _) => { }));
+        new FrameworkPropertyMetadata(Array.Empty<LapTrace>(), FrameworkPropertyMetadataOptions.AffectsRender, OnStaticMapChanged));
 
-    public static readonly DependencyProperty SelectedLapNumberProperty = DependencyProperty.Register(
-        nameof(SelectedLapNumber), typeof(int), typeof(TrackCanvasControl),
-        new FrameworkPropertyMetadata(-1, FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty SelectedLapTraceIdProperty = DependencyProperty.Register(
+        nameof(SelectedLapTraceId), typeof(int), typeof(TrackCanvasControl),
+        new FrameworkPropertyMetadata(-1, FrameworkPropertyMetadataOptions.AffectsRender, OnStaticMapChanged));
 
     public static readonly DependencyProperty CurrentProgressProperty = DependencyProperty.Register(
         nameof(CurrentProgress), typeof(double), typeof(TrackCanvasControl),
         new FrameworkPropertyMetadata(0d, FrameworkPropertyMetadataOptions.AffectsRender));
 
+    public static readonly DependencyProperty ReferenceProgressProperty = DependencyProperty.Register(
+        nameof(ReferenceProgress), typeof(double), typeof(TrackCanvasControl),
+        new FrameworkPropertyMetadata(double.NaN, FrameworkPropertyMetadataOptions.AffectsRender));
+
     public static readonly DependencyProperty EventsProperty = DependencyProperty.Register(
         nameof(Events), typeof(IReadOnlyList<DrivingEvent>), typeof(TrackCanvasControl),
-        new FrameworkPropertyMetadata(Array.Empty<DrivingEvent>(), FrameworkPropertyMetadataOptions.AffectsRender));
+        new FrameworkPropertyMetadata(Array.Empty<DrivingEvent>(), FrameworkPropertyMetadataOptions.AffectsRender, OnStaticMapChanged));
 
     public static readonly DependencyProperty ReferenceColorProperty = DependencyProperty.Register(
         nameof(ReferenceColor), typeof(string), typeof(TrackCanvasControl),
-        new FrameworkPropertyMetadata("#FF9D2E", FrameworkPropertyMetadataOptions.AffectsRender));
+        new FrameworkPropertyMetadata("#FF9D2E", FrameworkPropertyMetadataOptions.AffectsRender, OnStaticMapChanged));
 
     private double _zoom = 1;
     private Vector _pan;
     private Point? _dragStart;
     private Vector _panAtDragStart;
+    private SKPicture? _staticLayer;
+    private int _staticLayerWidth;
+    private int _staticLayerHeight;
+    private IReadOnlyList<TrackPoint> _renderCurrentPoints = [];
+    private IReadOnlyList<TrackPoint> _renderReferencePoints = [];
+    private TransformInfo? _renderTransform;
 
     public TrackCanvasControl()
     {
@@ -50,6 +81,7 @@ public sealed class TrackCanvasControl : SKElement
         MouseLeftButtonDown += OnMouseDown;
         MouseLeftButtonUp += OnMouseUp;
         MouseMove += OnMouseMove;
+        Unloaded += (_, _) => InvalidateStaticLayer();
         Cursor = Cursors.Hand;
     }
 
@@ -57,6 +89,36 @@ public sealed class TrackCanvasControl : SKElement
     {
         get => (IReadOnlyList<TrackPoint>)GetValue(TrackPointsProperty);
         set => SetValue(TrackPointsProperty, value);
+    }
+
+    public IReadOnlyList<TrackPoint> RoadPoints
+    {
+        get => (IReadOnlyList<TrackPoint>)GetValue(RoadPointsProperty);
+        set => SetValue(RoadPointsProperty, value);
+    }
+
+    public IReadOnlyList<TrackPoint> FocusPoints
+    {
+        get => (IReadOnlyList<TrackPoint>?)GetValue(FocusPointsProperty) ?? [];
+        set => SetValue(FocusPointsProperty, value);
+    }
+
+    public IReadOnlyList<IReadOnlyList<TrackPoint>> PitLanePaths
+    {
+        get => (IReadOnlyList<IReadOnlyList<TrackPoint>>)GetValue(PitLanePathsProperty);
+        set => SetValue(PitLanePathsProperty, value);
+    }
+
+    public IReadOnlyList<TrackPoint> DynamicTrackPoints
+    {
+        get => (IReadOnlyList<TrackPoint>)GetValue(DynamicTrackPointsProperty);
+        set => SetValue(DynamicTrackPointsProperty, value);
+    }
+
+    public TrackPoint? CurrentPoint
+    {
+        get => GetValue(CurrentPointProperty) as TrackPoint;
+        set => SetValue(CurrentPointProperty, value);
     }
 
     public IReadOnlyList<TrackPoint> ReferencePoints
@@ -71,16 +133,22 @@ public sealed class TrackCanvasControl : SKElement
         set => SetValue(LapTracesProperty, value);
     }
 
-    public int SelectedLapNumber
+    public int SelectedLapTraceId
     {
-        get => (int)GetValue(SelectedLapNumberProperty);
-        set => SetValue(SelectedLapNumberProperty, value);
+        get => (int)GetValue(SelectedLapTraceIdProperty);
+        set => SetValue(SelectedLapTraceIdProperty, value);
     }
 
     public double CurrentProgress
     {
         get => (double)GetValue(CurrentProgressProperty);
         set => SetValue(CurrentProgressProperty, value);
+    }
+
+    public double ReferenceProgress
+    {
+        get => (double)GetValue(ReferenceProgressProperty);
+        set => SetValue(ReferenceProgressProperty, value);
     }
 
     public IReadOnlyList<DrivingEvent> Events
@@ -99,12 +167,14 @@ public sealed class TrackCanvasControl : SKElement
     {
         _zoom = 1;
         _pan = default;
+        InvalidateStaticLayer();
         InvalidateVisual();
     }
 
     public void ZoomBy(double factor)
     {
         _zoom = Math.Clamp(_zoom * factor, 0.4, 8);
+        InvalidateStaticLayer();
         InvalidateVisual();
     }
 
@@ -112,32 +182,95 @@ public sealed class TrackCanvasControl : SKElement
     {
         var canvas = e.Surface.Canvas;
         canvas.Clear(SKColor.Parse("#07111D"));
-        DrawGrid(canvas, e.Info.Width, e.Info.Height);
+        EnsureStaticLayer(e.Info.Width, e.Info.Height);
+        if (_staticLayer is not null) canvas.DrawPicture(_staticLayer);
+        if (_renderTransform is not { } transform) return;
+
+        var dynamicPoints = DynamicTrackPoints.ToArray();
+        if (dynamicPoints.Length > 1)
+            DrawPath(canvas, dynamicPoints, transform, SKColor.Parse("#4E9DFF"), 3, false);
+
+        if (_renderReferencePoints.Count > 0 && double.IsFinite(ReferenceProgress))
+            DrawPosition(canvas, _renderReferencePoints, ReferenceProgress, transform, ParseColor(ReferenceColor, "#FF9D2E"), 8);
+        if (CurrentPoint is { } current && double.IsFinite(current.X) && double.IsFinite(current.Y))
+        {
+            var location = Transform(current, transform);
+            using var halo = new SKPaint { Color = SKColors.White.WithAlpha(100), IsAntialias = true };
+            using var car = new SKPaint { Color = SKColors.White, IsAntialias = true };
+            canvas.DrawCircle(location, 11, halo);
+            canvas.DrawCircle(location, 4.5f, car);
+        }
+        else if (_renderCurrentPoints.Count > 0 && double.IsFinite(CurrentProgress))
+            DrawPosition(canvas, _renderCurrentPoints, CurrentProgress, transform,
+                _renderReferencePoints.Count > 1 ? SKColor.Parse("#50ACFF") : SKColors.White);
+    }
+
+    private static void OnStaticMapChanged(DependencyObject dependencyObject, DependencyPropertyChangedEventArgs _) =>
+        ((TrackCanvasControl)dependencyObject).InvalidateStaticLayer();
+
+    private static void OnDynamicMapChanged(DependencyObject dependencyObject, DependencyPropertyChangedEventArgs _)
+    {
+        var control = (TrackCanvasControl)dependencyObject;
+        if (control.RoadPoints.Count < 2 && control.TrackPoints.Count < 2)
+            control.InvalidateStaticLayer();
+    }
+
+    private void EnsureStaticLayer(int width, int height)
+    {
+        if (width <= 0 || height <= 0) return;
+        if (_staticLayer is not null && _staticLayerWidth == width && _staticLayerHeight == height) return;
+        InvalidateStaticLayer();
+
         // Bindings may supply live collections. Hold one immutable render frame so a
         // producer cannot change Count between the bounds check and indexed access.
         var trackPoints = TrackPoints.ToArray();
+        var roadPoints = RoadPoints.ToArray();
+        var pitLanePaths = PitLanePaths.Where(path => path.Count > 1)
+            .Select(path => path.ToArray()).ToArray();
         var referencePoints = ReferencePoints.ToArray();
         var events = Events.ToArray();
         var lapTraces = LapTraces
             .Where(trace => trace.Points.Count > 1)
             .Select(trace => trace with { Points = trace.Points.ToArray() })
             .ToArray();
-        var transformPoints = trackPoints
+        var transformPoints = roadPoints
+            .Concat(trackPoints)
+            .Concat(pitLanePaths.SelectMany(path => path))
+            .Concat(roadPoints.Length < 2 && trackPoints.Length < 2 ? DynamicTrackPoints : [])
             .Concat(referencePoints)
             .Concat(lapTraces.SelectMany(trace => trace.Points))
             .ToArray();
+
+        using var recorder = new SKPictureRecorder();
+        var canvas = recorder.BeginRecording(new SKRect(0, 0, width, height));
+        DrawGrid(canvas, width, height);
         if (transformPoints.Length < 2)
         {
-            DrawEmptyMessage(canvas, e.Info.Width, e.Info.Height);
+            DrawEmptyMessage(canvas, width, height);
+            _staticLayer = recorder.EndRecording();
+            _staticLayerWidth = width;
+            _staticLayerHeight = height;
             return;
         }
 
-        var transform = CalculateTransform(transformPoints, e.Info.Width, e.Info.Height);
+        // Focus changes only the camera. Both complete timelines stay intact.
+        var focus = FocusPoints.Where(point => double.IsFinite(point.X) && double.IsFinite(point.Y)).ToArray();
+        var transform = focus.Length > 1
+            ? CalculateTransform(focus, width, height, marginMeters: 12)
+            : CalculateTransform(transformPoints, width, height);
+        _renderTransform = transform;
+        _renderReferencePoints = referencePoints;
+        var road = roadPoints.Length > 1 ? roadPoints : trackPoints;
         if (lapTraces.Length == 0)
         {
+            if (road.Length > 1)
+            {
+                DrawRoad(canvas, road, transform);
+            }
+            foreach (var pitLane in pitLanePaths)
+                DrawPath(canvas, pitLane, transform, SKColor.Parse("#718A95"), 2.5f, true);
             if (trackPoints.Length > 1)
             {
-                DrawPath(canvas, trackPoints, transform, SKColor.Parse("#183B66"), 12, false);
                 DrawPath(canvas, trackPoints, transform, SKColor.Parse("#2B8CFF"), 5, false);
             }
             if (referencePoints.Length > 1)
@@ -147,53 +280,135 @@ public sealed class TrackCanvasControl : SKElement
             if (trackPoints.Length > 0)
             {
                 if (events.Length > 0) DrawEventMarkers(canvas, trackPoints, events, transform);
-                DrawStartFinish(canvas, trackPoints[0], transform);
-                DrawCurrentPosition(canvas, trackPoints, transform);
+                _renderCurrentPoints = trackPoints;
             }
-            else if (referencePoints.Length > 0)
+        }
+        else
+        {
+            if (road.Length > 1)
             {
-                DrawStartFinish(canvas, referencePoints[0], transform);
+                DrawRoad(canvas, road, transform);
             }
-            return;
+            foreach (var pitLane in pitLanePaths)
+                DrawPath(canvas, pitLane, transform, SKColor.Parse("#718A95"), 2.5f, true);
+            foreach (var trace in lapTraces.Where(trace => trace.TraceId != SelectedLapTraceId && !trace.IsBest)
+                         .OrderBy(trace => trace.IsValid))
+            {
+                var color = trace.IsValid ? SKColor.Parse("#2B8CFF").WithAlpha(105) : SKColor.Parse("#7B8796").WithAlpha(135);
+                DrawPath(canvas, trace.Points, transform, color, trace.IsValid ? 2.2f : 2.5f, !trace.IsValid);
+            }
+            foreach (var trace in lapTraces.Where(trace => trace.IsBest && trace.TraceId != SelectedLapTraceId))
+            {
+                DrawPath(canvas, trace.Points, transform, SKColor.Parse("#32B7FF").WithAlpha(230), 3.8f, false);
+            }
+            var selected = ResolveSelectedTrace(lapTraces, SelectedLapTraceId);
+            if (selected is not null)
+            {
+                DrawPath(canvas, selected.Points, transform, SKColor.Parse("#0D4F98").WithAlpha(190), 9, false);
+                DrawPath(canvas, selected.Points, transform, SKColor.Parse("#4E9DFF"), 4.5f, false);
+            }
+            if (referencePoints.Length > 1)
+            {
+                DrawPath(canvas, referencePoints, transform, ParseColor(ReferenceColor, "#FF9D2E"), 3, true);
+            }
+            if (selected is not null)
+            {
+                _renderCurrentPoints = selected.Points;
+            }
         }
+        if (road.FirstOrDefault(point => point.IsTimingLine) is { } timingLine)
+            DrawStartFinish(canvas, timingLine, transform);
 
-        if (trackPoints.Length > 1)
-        {
-            DrawPath(canvas, trackPoints, transform, SKColor.Parse("#132A43"), 11, false);
-        }
-        foreach (var trace in lapTraces.Where(trace => trace.LapNumber != SelectedLapNumber && !trace.IsBest)
-                     .OrderBy(trace => trace.IsValid))
-        {
-            var color = trace.IsValid ? SKColor.Parse("#2B8CFF").WithAlpha(105) : SKColor.Parse("#7B8796").WithAlpha(135);
-            DrawPath(canvas, trace.Points, transform, color, trace.IsValid ? 2.2f : 2.5f, !trace.IsValid);
-        }
-        foreach (var trace in lapTraces.Where(trace => trace.IsBest && trace.LapNumber != SelectedLapNumber))
-        {
-            DrawPath(canvas, trace.Points, transform, SKColor.Parse("#32B7FF").WithAlpha(230), 3.8f, false);
-        }
-        var selected = lapTraces.FirstOrDefault(trace => trace.LapNumber == SelectedLapNumber)
-            ?? lapTraces.FirstOrDefault(trace => trace.IsBest)
-            ?? lapTraces[^1];
-        DrawPath(canvas, selected.Points, transform, SKColor.Parse("#0D4F98").WithAlpha(190), 9, false);
-        DrawPath(canvas, selected.Points, transform, SKColor.Parse("#4E9DFF"), 4.5f, false);
-        if (referencePoints.Length > 1)
-        {
-            DrawPath(canvas, referencePoints, transform, ParseColor(ReferenceColor, "#FF9D2E"), 3, true);
-        }
-        DrawStartFinish(canvas, selected.Points[0], transform);
-        DrawCurrentPosition(canvas, selected.Points, transform);
+        _staticLayer = recorder.EndRecording();
+        _staticLayerWidth = width;
+        _staticLayerHeight = height;
     }
 
-    private void DrawCurrentPosition(SKCanvas canvas, IReadOnlyList<TrackPoint> points, TransformInfo transform)
+    private static LapTrace? ResolveSelectedTrace(IReadOnlyList<LapTrace> traces, int selectedTraceId)
+    {
+        var selected = traces.FirstOrDefault(trace => trace.TraceId == selectedTraceId);
+        if (selected is not null || selectedTraceId >= 0) return selected;
+        return traces.FirstOrDefault(trace => trace.IsBest) ?? traces.LastOrDefault();
+    }
+
+    private void InvalidateStaticLayer()
+    {
+        _staticLayer?.Dispose();
+        _staticLayer = null;
+        _staticLayerWidth = 0;
+        _staticLayerHeight = 0;
+        _renderCurrentPoints = [];
+        _renderReferencePoints = [];
+        _renderTransform = null;
+    }
+
+    private static void DrawPosition(
+        SKCanvas canvas,
+        IReadOnlyList<TrackPoint> points,
+        double progress,
+        TransformInfo transform,
+        SKColor color,
+        float radius = 5)
     {
         if (points.Count == 0) return;
-        var index = Math.Clamp((int)Math.Round(CurrentProgress * (points.Count - 1)), 0, points.Count - 1);
-        var current = Transform(points[index], transform);
-        using var halo = new SKPaint { Color = SKColors.White.WithAlpha(65), IsAntialias = true };
-        using var car = new SKPaint { Color = SKColors.White, IsAntialias = true };
-        canvas.DrawCircle(current, 12, halo);
-        canvas.DrawCircle(current, 5, car);
+        var current = Transform(PointAtProgress(points, progress), transform);
+        using var halo = new SKPaint { Color = color.WithAlpha(70), IsAntialias = true };
+        using var car = new SKPaint { Color = color, IsAntialias = true };
+        canvas.DrawCircle(current, radius + 7, halo);
+        canvas.DrawCircle(current, radius, car);
     }
+
+    private static TrackPoint PointAtProgress(IReadOnlyList<TrackPoint> points, double progress)
+    {
+        if (points.Count == 0) return new TrackPoint(0, 0, 0);
+        if (points.Count == 1) return points[0];
+
+        var normalized = Math.Clamp(double.IsFinite(progress) ? progress : 0, 0, 1);
+        if (normalized <= 0) return points[0];
+        if (normalized >= 1) return points[^1];
+
+        var firstTime = points[0].TimeSeconds;
+        var lastTime = points[^1].TimeSeconds;
+        if (double.IsFinite(firstTime) && double.IsFinite(lastTime) && lastTime > firstTime)
+        {
+            var targetTime = firstTime + (lastTime - firstTime) * normalized;
+            var low = 1;
+            var high = points.Count - 1;
+            while (low < high)
+            {
+                var middle = (low + high) / 2;
+                if (points[middle].TimeSeconds < targetTime) low = middle + 1;
+                else high = middle;
+            }
+
+            var before = points[low - 1];
+            var after = points[low];
+            var timeSpan = after.TimeSeconds - before.TimeSeconds;
+            if (targetTime < after.TimeSeconds && TrackMapControl.IsMotionGap(points, before, after)) return before;
+            if (double.IsFinite(timeSpan) && timeSpan > 0)
+                return InterpolatePoint(before, after, (targetTime - before.TimeSeconds) / timeSpan);
+        }
+
+        var scaledIndex = normalized * (points.Count - 1);
+        var beforeIndex = Math.Clamp((int)Math.Floor(scaledIndex), 0, points.Count - 2);
+        return InterpolatePoint(points[beforeIndex], points[beforeIndex + 1], scaledIndex - beforeIndex);
+    }
+
+    private static TrackPoint InterpolatePoint(TrackPoint before, TrackPoint after, double fraction)
+    {
+        var amount = Math.Clamp(double.IsFinite(fraction) ? fraction : 0, 0, 1);
+        return before with
+        {
+            DistanceMeters = Lerp(before.DistanceMeters, after.DistanceMeters, amount),
+            X = Lerp(before.X, after.X, amount),
+            Y = Lerp(before.Y, after.Y, amount),
+            ElevationMeters = Lerp(before.ElevationMeters, after.ElevationMeters, amount),
+            TimeSeconds = Lerp(before.TimeSeconds, after.TimeSeconds, amount)
+        };
+    }
+
+    private static double Lerp(double before, double after, double amount) =>
+        double.IsFinite(before) && double.IsFinite(after) ? before + (after - before) * amount : before;
 
     private static void DrawGrid(SKCanvas canvas, int width, int height)
     {
@@ -214,7 +429,28 @@ public sealed class TrackCanvasControl : SKElement
         using var path = new SKPath();
         var first = Transform(points[0], transform);
         path.MoveTo(first);
-        for (var index = 1; index < points.Count; index++) path.LineTo(Transform(points[index], transform));
+        var distanceBreakThreshold = CalculateBreakThreshold(points, static (before, after) =>
+            Math.Abs(after.DistanceMeters - before.DistanceMeters));
+        var positionBreakThreshold = CalculateBreakThreshold(points, static (before, after) =>
+            Math.Sqrt(Math.Pow(after.X - before.X, 2) + Math.Pow(after.Y - before.Y, 2)));
+        for (var index = 1; index < points.Count; index++)
+        {
+            var before = points[index - 1];
+            var current = points[index];
+            var distanceStep = current.DistanceMeters - before.DistanceMeters;
+            var positionStep = Math.Sqrt(Math.Pow(current.X - before.X, 2) + Math.Pow(current.Y - before.Y, 2));
+            var transformed = Transform(current, transform);
+            if (!double.IsFinite(distanceStep) || !double.IsFinite(positionStep)
+                || TrackMapControl.IsMotionGap(points, before, current)
+                || distanceStep < -1 || distanceStep > distanceBreakThreshold || positionStep > positionBreakThreshold)
+            {
+                path.MoveTo(transformed);
+            }
+            else
+            {
+                path.LineTo(transformed);
+            }
+        }
         using var paint = new SKPaint
         {
             Color = color,
@@ -226,6 +462,94 @@ public sealed class TrackCanvasControl : SKElement
             PathEffect = dashed ? SKPathEffect.CreateDash([12, 10], 0) : null
         };
         canvas.DrawPath(path, paint);
+    }
+
+    private static void DrawRoad(SKCanvas canvas, IReadOnlyList<TrackPoint> points, TransformInfo transform)
+    {
+        // The Broadcast route carries a reference line, not asphalt boundaries.
+        // Keep unmeasured stretches as a guide instead of inventing a pixel width.
+        DrawPath(canvas, points, transform, SKColor.Parse("#365067"), 1.5f, false);
+        using var asphalt = new SKPaint { Color = SKColor.Parse("#273F50"), IsAntialias = true };
+        using var observedEdge = new SKPaint { Color = SKColor.Parse("#9DB6C3"), IsAntialias = true };
+        using var redCurb = new SKPaint { Color = SKColor.Parse("#CD2B31"), IsAntialias = true };
+        using var whiteCurb = new SKPaint { Color = SKColor.Parse("#E1E7EC"), IsAntialias = true };
+        for (var index = 1; index < points.Count; index++)
+        {
+            var before = points[index - 1];
+            var after = points[index];
+            var dx = after.X - before.X;
+            var dy = after.Y - before.Y;
+            var length = Math.Sqrt(dx * dx + dy * dy);
+            if (!double.IsFinite(length) || length < 0.01 || length > 35
+                || after.DistanceMeters < before.DistanceMeters - 1
+                || after.DistanceMeters - before.DistanceMeters > 45) continue;
+
+            var normalX = dy / length;
+            var normalY = -dx / length;
+            var beforeLeft = RoadHalfWidth(before, left: true);
+            var afterLeft = RoadHalfWidth(after, left: true);
+            var beforeRight = RoadHalfWidth(before, left: false);
+            var afterRight = RoadHalfWidth(after, left: false);
+            if (beforeLeft is { } leftA && afterLeft is { } leftB
+                && beforeRight is { } rightA && afterRight is { } rightB)
+            {
+                DrawRoadBand(canvas, before, after, normalX, normalY,
+                    -rightA, leftA, -rightB, leftB, transform, asphalt);
+            }
+            if (beforeLeft is { } edgeLeftA && afterLeft is { } edgeLeftB)
+                DrawRoadBand(canvas, before, after, normalX, normalY,
+                    edgeLeftA - 0.08, edgeLeftA + 0.08,
+                    edgeLeftB - 0.08, edgeLeftB + 0.08, transform, observedEdge);
+            if (beforeRight is { } edgeRightA && afterRight is { } edgeRightB)
+                DrawRoadBand(canvas, before, after, normalX, normalY,
+                    -edgeRightA - 0.08, -edgeRightA + 0.08,
+                    -edgeRightB - 0.08, -edgeRightB + 0.08, transform, observedEdge);
+            var curbPaint = ((int)Math.Floor(before.DistanceMeters / 4) & 1) == 0 ? redCurb : whiteCurb;
+            if (before.HasLeftCurb && after.HasLeftCurb && beforeLeft is { } curbLeftA && afterLeft is { } curbLeftB)
+                DrawRoadBand(canvas, before, after, normalX, normalY,
+                    curbLeftA, curbLeftA + 0.75, curbLeftB, curbLeftB + 0.75, transform, curbPaint);
+            if (before.HasRightCurb && after.HasRightCurb && beforeRight is { } curbRightA && afterRight is { } curbRightB)
+                DrawRoadBand(canvas, before, after, normalX, normalY,
+                    -curbRightA - 0.75, -curbRightA, -curbRightB - 0.75, -curbRightB, transform, curbPaint);
+        }
+    }
+
+    private static double? RoadHalfWidth(TrackPoint point, bool left)
+    {
+        var width = left ? point.LeftTrackEdgeMeters : point.RightTrackEdgeMeters;
+        if (width is null && point.TrackEdgeMeters is { } signedEdge)
+            width = left && signedEdge < 0 ? -signedEdge
+                : !left && signedEdge > 0 ? signedEdge : null;
+        return width is { } value && double.IsFinite(value) && value is >= 0.25 and <= 30
+            ? value : null;
+    }
+
+    private static void DrawRoadBand(SKCanvas canvas, TrackPoint before, TrackPoint after,
+        double normalX, double normalY, double beforeOuter, double beforeInner,
+        double afterOuter, double afterInner, TransformInfo transform, SKPaint paint)
+    {
+        SKPoint Offset(TrackPoint point, double distance) => Transform(
+            point with { X = point.X + normalX * distance, Y = point.Y + normalY * distance }, transform);
+        using var band = new SKPath();
+        band.MoveTo(Offset(before, beforeOuter));
+        band.LineTo(Offset(before, beforeInner));
+        band.LineTo(Offset(after, afterInner));
+        band.LineTo(Offset(after, afterOuter));
+        band.Close();
+        canvas.DrawPath(band, paint);
+    }
+
+    private static double CalculateBreakThreshold(
+        IReadOnlyList<TrackPoint> points,
+        Func<TrackPoint, TrackPoint, double> measure)
+    {
+        var steps = Enumerable.Range(1, points.Count - 1)
+            .Select(index => measure(points[index - 1], points[index]))
+            .Where(step => double.IsFinite(step) && step > 0.01)
+            .Order()
+            .ToArray();
+        var typicalStep = steps.Length == 0 ? 0 : steps[steps.Length / 2];
+        return Math.Max(60, typicalStep * 8);
     }
 
     private static void DrawStartFinish(SKCanvas canvas, TrackPoint point, TransformInfo transform)
@@ -278,12 +602,12 @@ public sealed class TrackCanvasControl : SKElement
         catch { return SKColor.Parse(fallback); }
     }
 
-    private TransformInfo CalculateTransform(IReadOnlyList<TrackPoint> points, int width, int height)
+    private TransformInfo CalculateTransform(IReadOnlyList<TrackPoint> points, int width, int height, double marginMeters = 0)
     {
-        var minX = points.Min(point => point.X);
-        var maxX = points.Max(point => point.X);
-        var minY = points.Min(point => point.Y);
-        var maxY = points.Max(point => point.Y);
+        var minX = points.Min(point => point.X) - marginMeters;
+        var maxX = points.Max(point => point.X) + marginMeters;
+        var minY = points.Min(point => point.Y) - marginMeters;
+        var maxY = points.Max(point => point.Y) + marginMeters;
         var contentWidth = Math.Max(1, maxX - minX);
         var contentHeight = Math.Max(1, maxY - minY);
         var padding = Math.Clamp(Math.Min(width, height) * 0.12, 8, 40);
@@ -300,6 +624,7 @@ public sealed class TrackCanvasControl : SKElement
     private void OnMouseWheel(object sender, MouseWheelEventArgs e)
     {
         _zoom = Math.Clamp(_zoom * (e.Delta > 0 ? 1.12 : 0.89), 0.4, 8);
+        InvalidateStaticLayer();
         InvalidateVisual();
         e.Handled = true;
     }
@@ -329,6 +654,7 @@ public sealed class TrackCanvasControl : SKElement
         if (_dragStart is null || e.LeftButton != MouseButtonState.Pressed) return;
         var current = e.GetPosition(this);
         _pan = _panAtDragStart + (current - _dragStart.Value);
+        InvalidateStaticLayer();
         InvalidateVisual();
     }
 

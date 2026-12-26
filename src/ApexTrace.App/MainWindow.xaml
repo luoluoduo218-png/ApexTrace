@@ -13,44 +13,48 @@
         <DataTemplate x:Key="MultiLapTemplate"><pages:MultiLapPage /></DataTemplate>
         <DataTemplate x:Key="ReplayTemplate"><pages:ReplayPage /></DataTemplate>
         <DataTemplate x:Key="CompareTemplate"><pages:ComparePage /></DataTemplate>
+        <DataTemplate x:Key="CoachTemplate"><pages:CoachPage /></DataTemplate>
         <DataTemplate x:Key="SetupTemplate"><pages:SetupPage /></DataTemplate>
         <DataTemplate x:Key="LibraryTemplate"><pages:LibraryPage /></DataTemplate>
         <DataTemplate x:Key="SettingsTemplate"><pages:SettingsPage /></DataTemplate>
     </Window.Resources>
     <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
         <Grid>
-            <Grid.ColumnDefinitions><ColumnDefinition Width="248" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-            <Grid.RowDefinitions><RowDefinition Height="94" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="178" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+            <Grid.RowDefinitions><RowDefinition Height="72" /><RowDefinition Height="*" /></Grid.RowDefinitions>
 
             <Border Grid.RowSpan="2" Background="#06101A" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,1,0">
                 <Grid>
-                    <Grid.RowDefinitions><RowDefinition Height="102" /><RowDefinition Height="*" /><RowDefinition Height="70" /></Grid.RowDefinitions>
-                    <StackPanel Orientation="Horizontal" Margin="16,22,10,16">
-                        <TextBlock Text="A" FontSize="48" FontWeight="Bold" Foreground="{StaticResource BlueHighlightBrush}" />
-                        <StackPanel Margin="8,4,0,0"><TextBlock Text="ApexTrace" FontSize="20" FontWeight="SemiBold" /><TextBlock Text="for Le Mans Ultimate" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" /></StackPanel>
+                    <Grid.RowDefinitions><RowDefinition Height="90" /><RowDefinition Height="*" /><RowDefinition Height="48" /></Grid.RowDefinitions>
+                    <StackPanel Orientation="Horizontal" Margin="18,15,5,14" VerticalAlignment="Center">
+                        <Viewbox Width="33" Height="34"><Canvas Width="36" Height="32">
+                            <Path Data="M0,30 L15,2 H23 L8,30 Z" Fill="#2699FF"/>
+                            <Path Data="M14,30 L23,13 34,30 H26 L23,25 20,30 Z" Fill="#98D8FF"/>
+                        </Canvas></Viewbox>
+                        <StackPanel Margin="9,0,0,0"><TextBlock Text="ApexTrace" FontSize="19" FontWeight="SemiBold" /><TextBlock Text="for Le Mans Ultimate" Foreground="{StaticResource TextSecondaryBrush}" FontSize="10" /></StackPanel>
                     </StackPanel>
                     <ListBox Grid.Row="1" ItemsSource="{Binding Navigation}" SelectedValuePath="Page" SelectedValue="{Binding CurrentPage, Mode=TwoWay}"
                              Style="{StaticResource SidebarNavListBoxStyle}" ItemContainerStyle="{StaticResource SidebarNavItemStyle}"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
-                                <StackPanel Orientation="Horizontal"><TextBlock Text="{Binding Glyph}" Width="34" FontSize="21" Style="{StaticResource SidebarNavTextStyle}" /><TextBlock Text="{Binding Title}" VerticalAlignment="Center" FontSize="16" FontWeight="SemiBold" Style="{StaticResource SidebarNavTextStyle}" /></StackPanel>
+                                <StackPanel Orientation="Horizontal"><Path Data="{Binding Outline}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" StrokeThickness="1.65" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="17" Height="17" Stretch="Uniform" Margin="0,0,12,0"/><TextBlock Text="{Binding Title}" VerticalAlignment="Center" FontSize="14" FontWeight="SemiBold" Style="{StaticResource SidebarNavTextStyle}" /></StackPanel>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
-                    <Grid Grid.Row="2" Margin="18"><TextBlock Text="v0.1.0 · FIRST RUNNABLE" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" VerticalAlignment="Center" /></Grid>
+                    <Grid Grid.Row="2" Margin="20,0"><TextBlock Text="{Binding AppVersionText, StringFormat='v{0}'}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" VerticalAlignment="Center" /></Grid>
                 </Grid>
             </Border>
 
             <Border Grid.Column="1" Background="#07121E" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" MouseLeftButtonDown="TitleBar_OnMouseLeftButtonDown">
-                <Grid Margin="24,0,10,0">
+                <Grid Margin="18,0,6,0">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="1.35*" /><ColumnDefinition Width="1.25*" /><ColumnDefinition Width="0.8*" />
-                        <ColumnDefinition Width="0.65*" /><ColumnDefinition Width="1*" /><ColumnDefinition Width="1.2*" />
-                        <ColumnDefinition Width="160" />
+                        <ColumnDefinition Width="1.57*" /><ColumnDefinition Width="1.25*" /><ColumnDefinition Width="0.8*" />
+                        <ColumnDefinition Width="0.65*" MinWidth="108" /><ColumnDefinition Width="1*" /><ColumnDefinition Width="1.2*" />
+                        <ColumnDefinition Width="135" />
                     </Grid.ColumnDefinitions>
-                    <StackPanel VerticalAlignment="Center"><TextBlock Text="赛道" Style="{StaticResource LabelStyle}" /><TextBlock Text="{Binding TrackName}" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" /></StackPanel>
-                    <StackPanel Grid.Column="1" VerticalAlignment="Center"><TextBlock Text="车辆" Style="{StaticResource LabelStyle}" /><TextBlock Text="{Binding VehicleName}" FontSize="15" TextTrimming="CharacterEllipsis" /></StackPanel>
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0"><TextBlock Text="赛道" Style="{StaticResource LabelStyle}" /><TextBlock Text="{Binding TrackName}" ToolTip="{Binding TrackDataDiagnostic}" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" /></StackPanel>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0"><TextBlock Text="车辆" Style="{StaticResource LabelStyle}" /><TextBlock Text="{Binding VehicleName}" FontSize="15" TextTrimming="CharacterEllipsis" /></StackPanel>
                     <StackPanel Grid.Column="2" VerticalAlignment="Center"><TextBlock Text="会话" Style="{StaticResource LabelStyle}" /><TextBlock Text="{Binding SessionType}" Foreground="{StaticResource BlueHighlightBrush}" FontSize="16" /></StackPanel>
                     <StackPanel Grid.Column="3" VerticalAlignment="Center"><TextBlock Text="当前圈" Style="{StaticResource LabelStyle}" /><TextBlock Text="{Binding CurrentLapText}" FontSize="16" /></StackPanel>
                     <StackPanel Grid.Column="4" VerticalAlignment="Center">
@@ -63,7 +67,15 @@
                             </StackPanel>
                         </StackPanel>
                     </StackPanel>
-                    <StackPanel Grid.Column="5" VerticalAlignment="Center"><TextBlock Text="连接状态" Style="{StaticResource LabelStyle}" /><StackPanel Orientation="Horizontal"><Ellipse Width="9" Height="9" Fill="{StaticResource SuccessGreenBrush}" Margin="0,5,8,0" VerticalAlignment="Top" /><TextBlock Text="{Binding ConnectionText}" FontSize="14" TextTrimming="CharacterEllipsis" /></StackPanel></StackPanel>
+                    <StackPanel Grid.Column="5" VerticalAlignment="Center"><TextBlock Text="连接状态" Style="{StaticResource LabelStyle}" /><StackPanel Orientation="Horizontal"><Ellipse Width="8" Height="8" Margin="0,5,7,0" VerticalAlignment="Top">
+                            <Ellipse.Style><Style TargetType="Ellipse">
+                                <Setter Property="Fill" Value="#718699"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Connection.ProcessDetected}" Value="True"><Setter Property="Fill" Value="{StaticResource WarningAmberBrush}"/></DataTrigger>
+                                    <DataTrigger Binding="{Binding Connection.SharedMemoryAvailable}" Value="True"><Setter Property="Fill" Value="{StaticResource SuccessGreenBrush}"/></DataTrigger>
+                                </Style.Triggers>
+                            </Style></Ellipse.Style>
+                        </Ellipse><TextBlock Text="{Binding ConnectionText}" FontSize="14" TextTrimming="CharacterEllipsis" /></StackPanel></StackPanel>
                     <StackPanel Grid.Column="6" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
                         <Button Content="—" Width="44" Height="34" Background="Transparent" BorderThickness="0" Foreground="White" Click="Minimize_OnClick" />
                         <Button Content="□" Width="44" Height="34" Background="Transparent" BorderThickness="0" Foreground="White" Click="Maximize_OnClick" />
@@ -73,7 +85,7 @@
             </Border>
 
             <Grid Grid.Row="1" Grid.Column="1">
-                <ContentControl Content="{Binding}" Margin="20">
+                <ContentControl Content="{Binding}" Margin="16">
                     <ContentControl.Style>
                         <Style TargetType="ContentControl">
                             <Setter Property="ContentTemplate" Value="{StaticResource HomeTemplate}" />
@@ -82,6 +94,7 @@
                                 <DataTrigger Binding="{Binding CurrentPage}" Value="{x:Static local:PageKind.MultiLap}"><Setter Property="ContentTemplate" Value="{StaticResource MultiLapTemplate}" /></DataTrigger>
                                 <DataTrigger Binding="{Binding CurrentPage}" Value="{x:Static local:PageKind.Replay}"><Setter Property="ContentTemplate" Value="{StaticResource ReplayTemplate}" /></DataTrigger>
                                 <DataTrigger Binding="{Binding CurrentPage}" Value="{x:Static local:PageKind.Compare}"><Setter Property="ContentTemplate" Value="{StaticResource CompareTemplate}" /></DataTrigger>
+                                <DataTrigger Binding="{Binding CurrentPage}" Value="{x:Static local:PageKind.Coach}"><Setter Property="ContentTemplate" Value="{StaticResource CoachTemplate}" /></DataTrigger>
                                 <DataTrigger Binding="{Binding CurrentPage}" Value="{x:Static local:PageKind.Setup}"><Setter Property="ContentTemplate" Value="{StaticResource SetupTemplate}" /></DataTrigger>
                                 <DataTrigger Binding="{Binding CurrentPage}" Value="{x:Static local:PageKind.Library}"><Setter Property="ContentTemplate" Value="{StaticResource LibraryTemplate}" /></DataTrigger>
                                 <DataTrigger Binding="{Binding CurrentPage}" Value="{x:Static local:PageKind.Settings}"><Setter Property="ContentTemplate" Value="{StaticResource SettingsTemplate}" /></DataTrigger>

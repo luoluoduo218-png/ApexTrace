@@ -1,6 +1,7 @@
 <UserControl x:Class="ApexTrace.App.Pages.SettingsPage"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:pages="clr-namespace:ApexTrace.App.Pages">
     <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition Width="230"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
         <Border Style="{StaticResource CardStyle}">
@@ -8,6 +9,7 @@
                 <TextBlock Text="设置" Style="{StaticResource PageTitleStyle}"/>
                 <Button Content="游戏连接" Tag="Connection" Click="SettingsSection_OnClick" Style="{StaticResource NavButtonStyle}"/>
                 <Button Content="界面显示" Tag="Display" Click="SettingsSection_OnClick" Style="{StaticResource NavButtonStyle}"/>
+                <Button Content="3D 赛道库" Tag="Tracks" Click="SettingsSection_OnClick" Style="{StaticResource NavButtonStyle}"/>
                 <Button Content="数据与存储" Tag="Storage" Click="SettingsSection_OnClick" Style="{StaticResource NavButtonStyle}"/>
                 <Button Content="关于 ApexTrace" Tag="About" Click="SettingsSection_OnClick" Style="{StaticResource NavButtonStyle}"/>
             </StackPanel>
@@ -40,7 +42,7 @@
         <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto" Visibility="{Binding IsDisplaySettingsVisible, Converter={StaticResource BoolToVisibility}}">
             <StackPanel>
                 <TextBlock Text="界面显示" Style="{StaticResource PageTitleStyle}"/>
-                <TextBlock Text="显示偏好会自动保存，并应用到实时采集和单圈回放；双圈对比固定使用经典对比样式。" Style="{StaticResource LabelStyle}" Margin="0,0,0,18"/>
+                <TextBlock Text="显示偏好会自动保存并立即生效；地图模式应用到所有赛道地图，油门 / 刹车模式应用到实时采集和单圈回放。" Style="{StaticResource LabelStyle}" Margin="0,0,0,18"/>
                 <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
                     <Grid>
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -52,6 +54,21 @@
                                   DisplayMemberPath="DisplayName" SelectedValuePath="LanguageCode"
                                   SelectedValue="{Binding SelectedLanguage, Mode=TwoWay}"
                                   Style="{StaticResource DarkComboBoxStyle}" Width="180"/>
+                    </Grid>
+                </Border>
+                <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="地图显示" FontSize="18" FontWeight="SemiBold"/>
+                            <TextBlock Text="统一切换所有赛道地图页面的显示模式。3D 模式采用比赛回放视角显示赛道与虚拟赛车。" Style="{StaticResource LabelStyle}" Margin="0,8,24,0" TextWrapping="Wrap"/>
+                        </StackPanel>
+                        <Border Grid.Column="1" Background="#07121D" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="24" Padding="3">
+                            <StackPanel Orientation="Horizontal">
+                                <RadioButton Content="2D 俯视" GroupName="MapDisplayMode" Style="{StaticResource CapsuleRadioButtonStyle}" IsChecked="{Binding UseTwoDimensionalMaps, Mode=TwoWay}"/>
+                                <RadioButton Content="3D 回放" GroupName="MapDisplayMode" Style="{StaticResource CapsuleRadioButtonStyle}" IsChecked="{Binding UseThreeDimensionalMaps, Mode=TwoWay}"/>
+                            </StackPanel>
+                        </Border>
                     </Grid>
                 </Border>
                 <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
@@ -80,6 +97,7 @@
             </StackPanel>
         </ScrollViewer>
 
+        <pages:TrackLibraryPanel Grid.Column="2" Visibility="{Binding IsTrackSettingsVisible, Converter={StaticResource BoolToVisibility}}"/>
         <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto" Visibility="{Binding IsStorageSettingsVisible, Converter={StaticResource BoolToVisibility}}">
             <StackPanel>
                 <TextBlock Text="数据与存储" Style="{StaticResource PageTitleStyle}"/>

@@ -28,6 +28,8 @@ public static class TelemetryLapBuilder
         }
         ranges.Add((start, samples.Count - 1, segment));
 
+        var trackLength = samples.Where(TelemetryPathBuilder.HasReliableTrackCoordinate)
+            .Select(s => s.LapDistanceMeters).DefaultIfEmpty().Max();
         var records = new List<LapRecord>(ranges.Count);
         for (var rangeIndex = 0; rangeIndex < ranges.Count; rangeIndex++)
         {
@@ -40,16 +42,24 @@ public static class TelemetryLapBuilder
                 && samples[ranges[rangeIndex + 1].Start].LapNumber == first.LapNumber + 1;
             var rangeSamples = samples.Skip(rangeStart).Take(rangeEnd - rangeStart + 1).ToArray();
             var isFirstInSegment = rangeIndex == 0 || ranges[rangeIndex - 1].Segment != rangeSegment;
-            // Keep the captured first and final groups conservative. Any groups closed between
-            // them are complete; transient coordinate-quality misses do not erase the whole lap.
+            var distances = rangeSamples.Where(s => s.Quality.IsLapDistanceValid && double.IsFinite(s.LapDistanceMeters))
+                .Select(s => s.LapDistanceMeters).ToArray();
+            var expected = first.Scoring?.TrackLengthMeters is > 0 ? first.Scoring.TrackLengthMeters : trackLength;
+            var coversTrack = expected < 250 || (distances.Length > 0
+                && distances.Min() <= expected * .12 && distances.Max() >= expected * .88
+                && distances.Any(d => d >= expected * .35 && d <= expected * .65));
             var complete = !isFirstInSegment && closedByNextSequentialLap
-                && duration >= 10 && rangeSamples.Length >= 100;
-            var validQualityRatio = rangeSamples.Count(sample => sample.Quality.IsLapDistanceValid
+                && coversTrack && duration >= 10 && rangeSamples.Length >= 100;
+            var validQualityRatio = rangeSamples.Count(sample =>
+                TelemetryPathBuilder.HasReliableTrackCoordinate(sample)
                 && sample.Quality.IsWorldPositionValid) / (double)rangeSamples.Length;
             var valid = complete && rangeSamples.All(sample => sample.Quality.IsLapValid)
                 && validQualityRatio >= 0.98;
-            records.Add(new LapRecord(1, first.LapNumber, first.SessionElapsedSeconds, last.SessionElapsedSeconds,
-                duration, valid, complete, rangeEnd - rangeStart + 1));
+            var lap = new LapRecord(1, first.LapNumber, first.SessionElapsedSeconds, last.SessionElapsedSeconds,
+                duration, valid, complete, rangeEnd - rangeStart + 1);
+            records.Add(LapTimingResolver.FromTelemetry(lap, rangeSamples,
+                closedByNextSequentialLap ? samples.Skip(rangeEnd + 1) : null,
+                isFirstInSegment ? null : samples[rangeStart - 1]));
         }
 
         return records;

@@ -6,12 +6,17 @@ namespace ApexTrace.Analysis.Tests;
 public sealed class EvidenceTests
 {
     [Fact]
-    public void IncompleteSession_ProducesNoSetupRecommendation()
+    public void IncompleteSession_ExplainsHowToCollectDataWithoutPresentingManualAsEvidence()
     {
         var sample = Sample(0, 1, 1, .9, false);
         var metadata = new SessionMetadata(1, Guid.NewGuid(), "Spa", "Spa", "GT3", "GT3", "Q", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, TelemetryDataSource.LmuNativeDuckDb, "real.duckdb", null, null, false, "partial", null);
         var session = new TelemetrySession(1, metadata, [sample], [new(1,1,0,10,10,true,false,1)], new(1,"Spa","runtime",TrackGeometrySource.RuntimeReconstructionPartial,null,"",[],"partial"), [], []);
-        Assert.Empty(new EvidenceRecommendationEngine().Analyze(session));
+        var report = new EvidenceRecommendationEngine().Diagnose(session);
+        Assert.Empty(report.Findings);
+        Assert.Empty(report.Recommendations);
+        Assert.Null(report.MedianLapSeconds);
+        Assert.Contains("3", report.NextStep);
+        Assert.NotEmpty(SetupAdviceCatalog.Create(0));
     }
 
     [Fact]
@@ -23,7 +28,7 @@ public sealed class EvidenceTests
     }
 
     [Fact]
-    public void ThreeValidCompleteLaps_ProduceEvidenceBasedLapPrediction()
+    public void ThreeLapLabelsWithoutMatchingSamples_DoNotProvideSetupEvidenceOrPredictedGains()
     {
         var sample = Sample(0, 4, 0, .5, false);
         var metadata = new SessionMetadata(1, Guid.NewGuid(), "Silverstone", "Silverstone", "Ferrari 296 LMGT3", "GT3", "Q",
@@ -37,12 +42,12 @@ public sealed class EvidenceTests
         var session = new TelemetrySession(1, metadata, [sample], laps,
             new(1, "Silverstone", "runtime", TrackGeometrySource.RuntimeReconstruction, .5, "", [], "complete"), [], []);
 
-        var prediction = Assert.Single(new EvidenceRecommendationEngine().Analyze(session), item => item.Type == "Prediction");
-
-        Assert.Equal("Prediction", prediction.Type);
-        Assert.Equal(125.4, prediction.SuggestedValue);
-        Assert.True(prediction.Confidence >= .55);
-        Assert.NotEmpty(prediction.Evidence);
+        var report = new EvidenceRecommendationEngine().Diagnose(session);
+        Assert.Equal(3, report.ValidLapCount);
+        Assert.Empty(report.ComparableLaps);
+        Assert.Empty(report.Recommendations);
+        Assert.All(report.Screening, item => Assert.NotEmpty(item.Exclusion));
+        Assert.Null(report.MedianLapSeconds);
     }
 
     private static TelemetrySample Sample(double time, int lap, double brake, double throttle, bool tc) => new(

@@ -1,112 +1,455 @@
 <UserControl x:Class="ApexTrace.App.Pages.ComparePage"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:r="clr-namespace:ApexTrace.Rendering;assembly=ApexTrace.Rendering">
-    <Grid>
-        <Grid.RowDefinitions><RowDefinition Height="58"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+             xmlns:app="clr-namespace:ApexTrace.App"
+             xmlns:controls="clr-namespace:ApexTrace.App.Controls"
+             xmlns:r="clr-namespace:ApexTrace.Rendering;assembly=ApexTrace.Rendering"
+             PreviewKeyDown="ComparePage_OnPreviewKeyDown">
+    <UserControl.Resources>
+        <app:TimeDifferenceBrushConverter x:Key="TimeColor"/>
+        <app:CompareAtSameTimeConverter x:Key="SameTime"/>
+        <SolidColorBrush x:Key="CurrentInk" Color="#50ACFF"/>
+        <SolidColorBrush x:Key="ReferenceInk" Color="#FFAD4A"/>
+        <Style x:Key="Mode" TargetType="RadioButton" BasedOn="{StaticResource SegmentRadioButtonStyle}">
+            <Setter Property="Padding" Value="10,4"/>
+            <Setter Property="FontSize" Value="12"/>
+        </Style>
+        <Style x:Key="Heading" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+            <Setter Property="FontSize" Value="15"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        </Style>
+        <Style x:Key="Muted" TargetType="TextBlock" BasedOn="{StaticResource LabelStyle}">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        </Style>
+        <Style x:Key="TimingCard" TargetType="Border" BasedOn="{StaticResource CardStyle}">
+            <Setter Property="Padding" Value="10,7"/>
+            <Setter Property="Margin" Value="0,0,6,7"/>
+        </Style>
+        <Style x:Key="TimingDelta" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="18"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,1,0,2"/>
+        </Style>
+        <Style x:Key="ZoneValue" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        </Style>
+        <DataTemplate x:Key="LapOption">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="{Binding LapNumber, StringFormat=圈 {0}}" FontWeight="SemiBold"/>
+                <TextBlock Text="{Binding LapTimeSeconds, Converter={StaticResource SecondsToLapTime}}" Margin="10,0,7,0"/>
+                <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource WarningAmberBrush}" FontSize="11" VerticalAlignment="Center"/>
+            </StackPanel>
+        </DataTemplate>
+        <Style x:Key="Jump" TargetType="Button" BasedOn="{StaticResource BaseButtonStyle}">
+            <Setter Property="Padding" Value="7,4"/>
+            <Setter Property="Background" Value="#102337"/>
+            <Setter Property="BorderBrush" Value="#203C56"/>
+            <Setter Property="FontSize" Value="11.5"/>
+        </Style>
+        <Style x:Key="SummaryNumber" TargetType="TextBlock" BasedOn="{StaticResource ZoneValue}">
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+    </UserControl.Resources>
 
-        <Grid Margin="0,0,0,8">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="220"/><ColumnDefinition Width="54"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="220"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-            <TextBlock Text="参考圈（橙色）" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0"/>
-            <ComboBox Grid.Column="1" ItemsSource="{Binding ComparisonLaps}" SelectedItem="{Binding SelectedComparisonReferenceLap, Mode=TwoWay}" Style="{StaticResource DarkComboBoxStyle}">
-                <ComboBox.ItemTemplate><DataTemplate><StackPanel Orientation="Horizontal"><TextBlock Text="{Binding LapNumber, StringFormat=圈 {0}}" FontWeight="SemiBold"/><TextBlock Text="{Binding LapTimeSeconds, Converter={StaticResource SecondsToLapTime}}" Foreground="#FF9D2E" Margin="12,0,0,0"/></StackPanel></DataTemplate></ComboBox.ItemTemplate>
-            </ComboBox>
-            <Button Grid.Column="2" Content="⇄" Command="{Binding SwapComparisonLapsCommand}" Style="{StaticResource IconButtonStyle}" Margin="6,0" FontSize="19" ToolTip="交换当前圈和参考圈"/>
-            <TextBlock Grid.Column="3" Text="当前圈（蓝色）" FontWeight="SemiBold" VerticalAlignment="Center" Margin="10,0"/>
-            <ComboBox Grid.Column="4" ItemsSource="{Binding ComparisonLaps}" SelectedItem="{Binding SelectedComparisonCurrentLap, Mode=TwoWay}" Style="{StaticResource DarkComboBoxStyle}">
-                <ComboBox.ItemTemplate><DataTemplate><StackPanel Orientation="Horizontal"><TextBlock Text="{Binding LapNumber, StringFormat=圈 {0}}" FontWeight="SemiBold"/><TextBlock Text="{Binding LapTimeSeconds, Converter={StaticResource SecondsToLapTime}}" Foreground="{StaticResource BlueHighlightBrush}" Margin="12,0,0,0"/></StackPanel></DataTemplate></ComboBox.ItemTemplate>
-            </ComboBox>
-            <TextBlock Grid.Column="5" Text="正值表示当前圈慢于参考圈，负值表示当前圈更快" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+    <Grid>
+        <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition/></Grid.RowDefinitions>
+        <Grid Margin="0,0,0,9">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/><ColumnDefinition Width="182"/><ColumnDefinition Width="58"/>
+                <ColumnDefinition Width="Auto"/><ColumnDefinition Width="182"/><ColumnDefinition/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="当前圈" Style="{StaticResource Heading}" Foreground="{StaticResource CurrentInk}" Margin="0,0,10,0"/>
+            <ComboBox Grid.Column="1" ItemsSource="{Binding ComparisonLaps}" ItemTemplate="{StaticResource LapOption}" MinWidth="176"
+                      SelectedItem="{Binding SelectedComparisonCurrentLap, Mode=TwoWay}" Style="{StaticResource DarkComboBoxStyle}"/>
+            <Button Grid.Column="2" Content="⇄" Command="{Binding SwapComparisonLapsCommand}" Style="{StaticResource IconButtonStyle}"
+                    Margin="8,0" FontSize="19" Padding="6,2" ToolTip="交换当前圈和参考圈"/>
+            <TextBlock Grid.Column="3" Text="参考圈" Style="{StaticResource Heading}" Foreground="{StaticResource ReferenceInk}" Margin="0,0,10,0"/>
+            <ComboBox Grid.Column="4" ItemsSource="{Binding ComparisonLaps}" ItemTemplate="{StaticResource LapOption}" MinWidth="176"
+                      SelectedItem="{Binding SelectedComparisonReferenceLap, Mode=TwoWay}" Style="{StaticResource DarkComboBoxStyle}"/>
+            <StackPanel Grid.Column="5" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <TextBlock Text="两车回放" Style="{StaticResource Muted}" Margin="0,0,10,0"/>
+                <RadioButton Content="同位置" IsChecked="{Binding CompareAtSameDistance, Mode=TwoWay}" GroupName="Sync" Style="{StaticResource Mode}"
+                             ToolTip="在同一赛道距离查看两圈的驾驶动作"/>
+                <RadioButton Content="同时间" IsChecked="{Binding CompareAtSameDistance, Converter={StaticResource SameTime}, Mode=TwoWay}"
+                             GroupName="Sync" Style="{StaticResource Mode}" ToolTip="从过线开始按相同用时追逐，曲线仍按距离对齐"/>
+            </StackPanel>
         </Grid>
 
         <Grid Grid.Row="1">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="0.93*"/><ColumnDefinition Width="1.17*"/></Grid.ColumnDefinitions>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="0.86*"/><ColumnDefinition Width="1.22*"/></Grid.ColumnDefinitions>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
 
-            <Grid Margin="0,0,10,0">
-                <Grid.RowDefinitions><RowDefinition Height="1.18*"/><RowDefinition Height="0.82*"/></Grid.RowDefinitions>
-                <Border Style="{StaticResource CardStyle}" Padding="10" Margin="0,0,0,8">
-                    <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                        <Grid><TextBlock Text="{Binding TrackName, StringFormat=赛道地图  |  {0}}" FontSize="16" FontWeight="SemiBold" Width="320" TextTrimming="CharacterEllipsis" HorizontalAlignment="Left"/><StackPanel Orientation="Horizontal" HorizontalAlignment="Right"><Border Width="24" Height="3" Background="{StaticResource BlueHighlightBrush}" Margin="0,8,6,0"/><TextBlock Text="当前圈" Foreground="{StaticResource TextSecondaryBrush}"/><Border Width="24" Height="3" Background="#FF9D2E" Margin="12,8,6,0"/><TextBlock Text="参考圈" Foreground="{StaticResource TextSecondaryBrush}"/></StackPanel></Grid>
-                        <r:TrackCanvasControl Grid.Row="1" TrackPoints="{Binding ComparisonCurrentPoints}" ReferencePoints="{Binding ComparisonReferencePoints}" ReferenceColor="#FF9D2E" Margin="0,8,0,0"/>
+            <Grid x:Name="MapColumn" Grid.RowSpan="3" Margin="0,0,9,0">
+                <Grid.RowDefinitions><RowDefinition Height="1*"/><RowDefinition Height="1.04*"/></Grid.RowDefinitions>
+                <Border x:Name="MapCard" Style="{StaticResource CardStyle}" Padding="10" Margin="0,0,0,8">
+                    <Grid>
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <ToggleButton x:Name="ShowInputs" Content="双车数据" IsChecked="True" Visibility="Collapsed"
+                                              Cursor="Hand" FontSize="13" Foreground="#C8DCEF">
+                                    <ToggleButton.Template>
+                                        <ControlTemplate TargetType="ToggleButton">
+                                            <Border x:Name="Panel" CornerRadius="5" BorderThickness="1" Background="#112131" BorderBrush="#2D4357" Padding="10,3">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Path x:Name="Bars" Data="M1,11V4 M5,11V0 M9,11V6" Stroke="#8DA2B9"
+                                                          StrokeThickness="2.5" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                                                    <ContentPresenter VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsChecked" Value="True">
+                                                    <Setter TargetName="Panel" Property="Background" Value="#163957"/>
+                                                    <Setter TargetName="Panel" Property="BorderBrush" Value="#3069A4"/>
+                                                    <Setter TargetName="Bars" Property="Stroke" Value="#6BBFFF"/>
+                                                    <Setter Property="Foreground" Value="White"/>
+                                                </Trigger>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="Panel" Property="BorderBrush" Value="#7FBDFF"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </ToggleButton.Template>
+                                </ToggleButton>
+                                <Button Content="⏯  回放" Command="{Binding ToggleReplayCommand}" Style="{StaticResource IconButtonStyle}" Padding="9,3" Margin="8,0,0,0"
+                                        ToolTip="播放或暂停两车回放"/>
+                                <Button x:Name="ExpandMap" Click="ExpandMap_OnClick" Style="{StaticResource IconButtonStyle}" Padding="8,3" Margin="5,0,0,0"
+                                        ToolTip="放大走线对比 · Esc 退出" AutomationProperties.AutomationId="ExpandComparisonMap">
+                                    <Path x:Name="MapGlyph" Width="14" Height="14" Stretch="Uniform" Stroke="#E7F2FF" StrokeThickness="1.6"
+                                          Data="M1,7V1H7 M13,1H19V7 M19,13V19H13 M7,19H1V13"/>
+                                </Button>
+                            </StackPanel>
+                            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="走线对比" Style="{StaticResource Heading}" Margin="0,0,12,0"/>
+                                <RadioButton Content="2D" IsChecked="{Binding UseTwoDimensionalMaps, Mode=TwoWay}" GroupName="Projection" Style="{StaticResource Mode}"/>
+                                <RadioButton Content="3D" IsChecked="{Binding UseThreeDimensionalMaps, Mode=TwoWay}" GroupName="Projection" Style="{StaticResource Mode}"/>
+                                <StackPanel Orientation="Horizontal" Margin="8,0,0,0" Visibility="{Binding UseThreeDimensionalMaps, Converter={StaticResource BoolToVisibility}}">
+                                    <RadioButton x:Name="Chase" Content="追车" IsChecked="True" GroupName="CompareCamera" Style="{StaticResource Mode}"/>
+                                    <RadioButton x:Name="Overview" Content="总览" GroupName="CompareCamera" Style="{StaticResource Mode}"/>
+                                </StackPanel>
+                            </StackPanel>
+                            </Viewbox>
+                        </DockPanel>
+                        <r:TrackMapControl x:Name="ComparisonTrack" Grid.Row="1" RoadPoints="{Binding TrackPoints}" Scenery="{Binding ReviewScenery}" PitLanePaths="{Binding PitLanePaths}"
+                                           TrackPoints="{Binding ComparisonCurrentPoints}" ReferencePoints="{Binding ComparisonReferencePoints}"
+                                           CurrentProgress="{Binding ComparisonCurrentProgress}" ReferenceProgress="{Binding ComparisonReferenceProgress}"
+                                           CameraResetToken="{Binding CameraResetToken}" Margin="0,8" ReferenceColor="#FFAD4A">
+                            <r:TrackMapControl.Style>
+                                <Style TargetType="r:TrackMapControl" BasedOn="{StaticResource {x:Type r:TrackMapControl}}">
+                                    <Setter Property="CameraMode" Value="Chase"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsChecked, ElementName=Overview}" Value="True">
+                                            <Setter Property="CameraMode" Value="Overview"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsChecked, ElementName=RangeMode}" Value="True">
+                                            <Setter Property="FocusPoints" Value="{Binding SelectedCornerTrackPoints}"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </r:TrackMapControl.Style>
+                        </r:TrackMapControl>
+                        <Border x:Name="Inputs" Grid.Row="1" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                                Margin="15,0,0,23" Background="#E0091421" BorderBrush="#60557994" BorderThickness="1"
+                                CornerRadius="8" Padding="10,7,7,8" IsHitTestVisible="False">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding IsVisible, ElementName=ShowInputs}" Value="True"/>
+                                                <Condition Binding="{Binding IsChecked, ElementName=ShowInputs}" Value="True"/>
+                                                <Condition Binding="{Binding LapComparison.IsAvailable}" Value="True"/>
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </MultiDataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="4,0,0,2" TextBlock.TextAlignment="Center">
+                                    <TextBlock Text="圈" Width="44" Style="{StaticResource Muted}"/>
+                                    <TextBlock Text="km/h" Width="54" Style="{StaticResource Muted}"/>
+                                    <TextBlock Text="挡位" Width="43" Style="{StaticResource Muted}"/>
+                                    <TextBlock Text="油门" Width="68" Foreground="#7BF2BE" Style="{StaticResource Muted}"/>
+                                    <TextBlock Text="刹车" Width="68" Foreground="#FF949D" Style="{StaticResource Muted}"/>
+                                </StackPanel>
+                                <controls:CarInputRow x:Name="CurrentInputs" Foreground="{StaticResource CurrentInk}"
+                                                      Tag="{Binding LapComparison.CurrentLap.LapNumber}"/>
+                                <controls:CarInputRow x:Name="ReferenceInputs" Foreground="{StaticResource ReferenceInk}"
+                                                      Tag="{Binding LapComparison.ReferenceLap.LapNumber}"/>
+                            </StackPanel>
+                        </Border>
+                        <Grid Grid.Row="2">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,10,0" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding ComparisonReplayElapsedText}" Foreground="{StaticResource CurrentInk}" FontWeight="SemiBold"/>
+                                <TextBlock Text=" / " Foreground="{StaticResource TextSecondaryBrush}"/>
+                                <TextBlock Text="{Binding ComparisonReplayTotalText}" Foreground="{StaticResource TextSecondaryBrush}"/>
+                            </StackPanel>
+                            <controls:ReplayProgressSlider x:Name="CompareProgressSlider" Grid.Column="1" AutomationProperties.AutomationId="CompareProgressSlider"
+                                                           Minimum="0" Maximum="1" Value="{Binding ReplayProgress, Mode=TwoWay, UpdateSourceTrigger=Explicit}"
+                                                           IsScrubbing="{Binding IsReplayScrubbing, Mode=TwoWay}" VerticalAlignment="Center"/>
+                        </Grid>
                     </Grid>
                 </Border>
-                <Border Grid.Row="1" Style="{StaticResource CardStyle}" Padding="10">
-                    <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                        <Grid><TextBlock Text="弯道逐段对比" FontSize="15" FontWeight="SemiBold"/><TextBlock Text="{Binding CornerAnalyses.Count, StringFormat=识别 {0} 个转向区间}" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Right"/></Grid>
-                        <DataGrid Grid.Row="1" ItemsSource="{Binding CornerAnalyses}" Margin="0,7,0,0" RowHeight="23" ColumnHeaderHeight="25" FontSize="11">
+
+                <Border x:Name="CornerList" Grid.Row="1" Style="{StaticResource CardStyle}" Padding="10">
+                    <Grid>
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="＋ 当前慢" Foreground="{StaticResource DangerRedBrush}" FontSize="11"/>
+                                <TextBlock Text="－ 当前快" Foreground="{StaticResource SuccessGreenBrush}" FontSize="11" Margin="12,0,0,0"/>
+                            </StackPanel>
+                            <TextBlock Text="逐弯得失" Style="{StaticResource Heading}" ToolTip="按固定距离统计区间用时，名称不代表官方弯号"/>
+                        </DockPanel>
+                        <DataGrid Grid.Row="1" x:Name="CornerTable" ItemsSource="{Binding CornerAnalyses}"
+                                  SelectedItem="{Binding SelectedCorner, Mode=TwoWay}" SelectionChanged="CornerTable_OnSelectionChanged"
+                                  PreviewMouseLeftButtonDown="CornerTable_OnPreviewMouseLeftButtonDown"
+                                  SelectionMode="Single" SelectionUnit="FullRow" Margin="0,7,0,0" RowHeight="27" ColumnHeaderHeight="26" FontSize="11.5"
+                                  CanUserResizeRows="False" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <DataGrid.Resources>
+                                <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
+                                    <Setter Property="Padding" Value="5,2"/>
+                                </Style>
+                                <Style TargetType="DataGridCell">
+                                    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+                                    <Setter Property="BorderThickness" Value="4,0,1,0"/>
+                                    <Setter Property="BorderBrush" Value="Transparent"/>
+                                    <Setter Property="Background" Value="Transparent"/>
+                                    <Setter Property="VerticalContentAlignment" Value="Center"/>
+                                    <Style.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#193149"/></Trigger>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter Property="Background" Value="#173E64"/>
+                                            <Setter Property="BorderBrush" Value="#173E64"/>
+                                        </Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </DataGrid.Resources>
                             <DataGrid.Columns>
-                                <DataGridTextColumn Header="弯道" Binding="{Binding Name}" Width="0.55*"/>
-                                <DataGridTextColumn Header="类型/距离" Binding="{Binding DistanceText}" Width="1.25*"/>
-                                <DataGridTextColumn Header="时间差" Binding="{Binding DeltaText}" Width="0.8*"/>
-                                <DataGridTextColumn Header="刹车点" Binding="{Binding BrakeStartMeters, StringFormat={}{0:F0} m}" Width="0.9*"/>
-                                <DataGridTextColumn Header="入弯→弯心→出弯" Binding="{Binding SpeedText}" Width="1.8*"/>
+                                <DataGridTextColumn Header="区间" ElementStyle="{StaticResource ZoneValue}" Binding="{Binding Name}" Width="0.64*"/>
+                                <DataGridTextColumn Header="距离" ElementStyle="{StaticResource ZoneValue}" Binding="{Binding DistanceText}" SortMemberPath="StartDistanceMeters" Width="1.17*"/>
+                                <DataGridTemplateColumn Header="时间差" SortMemberPath="DeltaSeconds" Width="0.92*">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding DeltaText}" FontWeight="SemiBold"
+                                                       Foreground="{Binding DeltaSeconds, Converter={StaticResource TimeColor}}" VerticalAlignment="Center"/>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                                <DataGridTextColumn Header="制动点" ElementStyle="{StaticResource ZoneValue}" Binding="{Binding BrakeStartMeters, StringFormat={}{0:F0} m, TargetNullValue=—}" Width="0.83*"/>
+                                <DataGridTextColumn Header="起点 → 最低 → 出口" ElementStyle="{StaticResource ZoneValue}" Binding="{Binding SpeedText}" Width="1.9*"/>
                             </DataGrid.Columns>
                         </DataGrid>
-                        <TextBlock Grid.Row="2" Text="{Binding LapComparison.Diagnostic}" Foreground="{StaticResource WarningAmberBrush}" FontSize="11" Margin="0,6,0,0" TextTrimming="CharacterEllipsis"/>
-                    </Grid>
-                </Border>
-            </Grid>
-
-            <Grid Grid.Column="1">
-                <Grid.RowDefinitions><RowDefinition Height="0.7*"/><RowDefinition Height="0.48*"/><RowDefinition Height="0.91*"/><RowDefinition Height="0.91*"/></Grid.RowDefinitions>
-                <Grid>
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="1.18*"/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
-                    <Border Style="{StaticResource CardStyle}" Padding="12" Margin="0,0,7,7"><StackPanel><TextBlock Text="总圈速差" Style="{StaticResource LabelStyle}"/><TextBlock Text="{Binding LapDeltaText}" FontSize="30" FontWeight="SemiBold" Foreground="{StaticResource DangerRedBrush}" Margin="0,4,0,0"/><StackPanel Orientation="Horizontal" Margin="0,4,0,0"><TextBlock Text="当前  " Foreground="{StaticResource TextSecondaryBrush}" FontSize="10"/><TextBlock Text="{Binding SelectedComparisonCurrentLap.LapTimeSeconds, Converter={StaticResource SecondsToLapTime}, Mode=OneWay}" Foreground="{StaticResource BlueHighlightBrush}" FontSize="10"/></StackPanel><StackPanel Orientation="Horizontal"><TextBlock Text="参考  " Foreground="{StaticResource TextSecondaryBrush}" FontSize="10"/><TextBlock Text="{Binding SelectedComparisonReferenceLap.LapTimeSeconds, Converter={StaticResource SecondsToLapTime}, Mode=OneWay}" Foreground="#FF9D2E" FontSize="10"/></StackPanel></StackPanel></Border>
-                    <Border Grid.Column="1" Style="{StaticResource CardStyle}" Margin="0,0,7,7"><StackPanel><TextBlock Text="S1" Style="{StaticResource LabelStyle}"/><TextBlock Text="{Binding Sector1DeltaText}" FontSize="20" Foreground="{StaticResource DangerRedBrush}"/><TextBlock Text="{Binding Sector1CurrentText}" Foreground="{StaticResource BlueHighlightBrush}" FontSize="11"/><TextBlock Text="{Binding Sector1ReferenceText}" Foreground="#FF9D2E" FontSize="11"/></StackPanel></Border>
-                    <Border Grid.Column="2" Style="{StaticResource CardStyle}" Margin="0,0,7,7"><StackPanel><TextBlock Text="S2" Style="{StaticResource LabelStyle}"/><TextBlock Text="{Binding Sector2DeltaText}" FontSize="20" Foreground="{StaticResource DangerRedBrush}"/><TextBlock Text="{Binding Sector2CurrentText}" Foreground="{StaticResource BlueHighlightBrush}" FontSize="11"/><TextBlock Text="{Binding Sector2ReferenceText}" Foreground="#FF9D2E" FontSize="11"/></StackPanel></Border>
-                    <Border Grid.Column="3" Style="{StaticResource CardStyle}" Margin="0,0,0,7"><StackPanel><TextBlock Text="S3" Style="{StaticResource LabelStyle}"/><TextBlock Text="{Binding Sector3DeltaText}" FontSize="20" Foreground="{StaticResource SuccessGreenBrush}"/><TextBlock Text="{Binding Sector3CurrentText}" Foreground="{StaticResource BlueHighlightBrush}" FontSize="11"/><TextBlock Text="{Binding Sector3ReferenceText}" Foreground="#FF9D2E" FontSize="11"/></StackPanel></Border>
-                </Grid>
-                <UniformGrid Grid.Row="1" Columns="4" Margin="0,0,0,7">
-                    <Border Style="{StaticResource CardStyle}" Padding="12" Margin="0,0,6,0"><StackPanel><TextBlock Text="刹车点差异" Style="{StaticResource LabelStyle}"/><TextBlock Text="{Binding BrakePointDifferenceText}" FontSize="18" Foreground="{StaticResource DangerRedBrush}"/><TextBlock Text="{Binding BrakePointDifferenceHint}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="10"/></StackPanel></Border>
-                    <Border Style="{StaticResource CardStyle}" Padding="12" Margin="0,0,6,0"><StackPanel><TextBlock Text="全油门占比差异" Style="{StaticResource LabelStyle}"/><TextBlock Text="{Binding FullThrottleDifferenceText}" FontSize="18" Foreground="{StaticResource SuccessGreenBrush}"/><TextBlock Text="{Binding FullThrottleDifferenceHint}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="10"/></StackPanel></Border>
-                    <Border Style="{StaticResource CardStyle}" Padding="12" Margin="0,0,6,0"><StackPanel><TextBlock Text="最低速度差异" Style="{StaticResource LabelStyle}"/><TextBlock Text="{Binding MinimumSpeedDifferenceText}" FontSize="18" Foreground="{StaticResource DangerRedBrush}"/><TextBlock Text="{Binding MinimumSpeedDifferenceHint}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="10"/></StackPanel></Border>
-                    <Border Style="{StaticResource CardStyle}" Padding="12"><StackPanel><TextBlock Text="出圈速度差异" Style="{StaticResource LabelStyle}"/><TextBlock Text="{Binding ExitSpeedDifferenceText}" FontSize="18" Foreground="{StaticResource SuccessGreenBrush}"/><TextBlock Text="{Binding ExitSpeedDifferenceHint}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="10"/></StackPanel></Border>
-                </UniformGrid>
-                <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="10" Margin="0,0,0,7">
-                    <Grid>
-                        <Grid.RowDefinitions><RowDefinition Height="22"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                        <Grid>
-                            <TextBlock Text="速度对比" FontWeight="SemiBold"/>
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center"><Border Width="24" Height="3" Background="{StaticResource BlueHighlightBrush}" Margin="0,7,5,0"/><TextBlock Text="当前圈" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}"/><Border Width="24" Height="3" Background="#FF9D2E" Margin="15,7,5,0"/><TextBlock Text="参考圈" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}"/></StackPanel>
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right"><TextBlock Text="{Binding ComparisonMaxSpeedText}" Style="{StaticResource LabelStyle}" VerticalAlignment="Center"/><Button Content="⛶  放大" Tag="Speed" Click="ExpandChart_OnClick" Style="{StaticResource IconButtonStyle}" Padding="9,3" Margin="10,-4,0,-2"/></StackPanel>
-                        </Grid>
-                        <r:LapComparisonChartControl Grid.Row="1" CurrentSamples="{Binding ComparisonCurrentSamples}" ReferenceSamples="{Binding ComparisonReferenceSamples}"/>
-                    </Grid>
-                </Border>
-                <Border Grid.Row="3" Style="{StaticResource CardStyle}" Padding="10">
-                    <Grid>
-                        <Grid.RowDefinitions><RowDefinition Height="22"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                        <Grid>
-                            <TextBlock Text="踏板输入对比" FontWeight="SemiBold"/>
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                                <Border Width="24" Height="3" Background="{StaticResource BlueHighlightBrush}" Margin="0,7,5,0"/><TextBlock Text="当前圈" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}"/>
-                                <Border Width="24" Height="3" Background="#FF9D2E" Margin="15,7,5,0"/><TextBlock Text="参考圈" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}"/>
-                                <TextBlock Text="实线油门 / 虚线刹车" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="15,0,0,0"/>
-                            </StackPanel>
-                            <Button Content="⛶  放大" Tag="Pedals" Click="ExpandChart_OnClick" Style="{StaticResource IconButtonStyle}" Padding="9,3" Margin="0,-4,0,-2" HorizontalAlignment="Right"/>
-                        </Grid>
-                        <r:LapComparisonChartControl Grid.Row="1" CurrentSamples="{Binding ComparisonCurrentSamples}" ReferenceSamples="{Binding ComparisonReferenceSamples}"
-                                                     ShowPedals="True"/>
-                    </Grid>
-                </Border>
-            </Grid>
-        </Grid>
-
-        <Grid x:Name="ExpandedOverlay" Grid.RowSpan="2" Visibility="Collapsed" Background="#F207121E" Panel.ZIndex="20">
-            <Border Style="{StaticResource CardStyle}" Padding="18">
-                <Grid>
-                    <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                    <Grid>
-                        <TextBlock x:Name="ExpandedTitle" FontSize="21" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <Border Width="32" Height="4" Background="{StaticResource BlueHighlightBrush}" Margin="0,7,7,0"/><TextBlock Text="当前圈" Foreground="{StaticResource TextSecondaryBrush}"/>
-                            <Border Width="32" Height="4" Background="#FF9D2E" Margin="22,7,7,0"/><TextBlock Text="参考圈" Foreground="{StaticResource TextSecondaryBrush}"/>
-                            <TextBlock x:Name="ExpandedHint" Foreground="{StaticResource TextSecondaryBrush}" Margin="22,0,0,0"/>
+                        <TextBlock Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="12,30,12,0"
+                                   Text="尚无可分析弯道" Foreground="{StaticResource TextSecondaryBrush}"
+                                   IsHitTestVisible="False" TextWrapping="Wrap">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding CornerAnalyses.Count}" Value="0">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <StackPanel Grid.Row="2" Margin="0,6,0,0">
+                            <TextBlock Text="{Binding LapComparison.IntervalSummary}" FontSize="12" FontWeight="SemiBold"/>
+                            <TextBlock Text="{Binding ComparisonQualityText}" ToolTip="{Binding ComparisonQualityDetail}"
+                                       Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,2,0,0"/>
                         </StackPanel>
-                        <Button Content="×  关闭" Click="CloseExpandedChart_OnClick" Style="{StaticResource BaseButtonStyle}" Padding="14,7" HorizontalAlignment="Right"/>
                     </Grid>
-                    <r:LapComparisonChartControl x:Name="ExpandedChart" Grid.Row="1" Margin="0,12,0,0"
-                                                 CurrentSamples="{Binding ComparisonCurrentSamples}" ReferenceSamples="{Binding ComparisonReferenceSamples}"/>
+                </Border>
+            </Grid>
+
+            <UniformGrid x:Name="Sectors" Grid.Column="1" Columns="4">
+                <Border Style="{StaticResource TimingCard}">
+                    <StackPanel>
+                        <TextBlock Text="整圈时间差" Style="{StaticResource Muted}"/>
+                        <TextBlock Text="{Binding LapDeltaText}" Style="{StaticResource TimingDelta}" Foreground="{Binding LapComparison.DeltaSeconds, Converter={StaticResource TimeColor}}"/>
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="{Binding SelectedComparisonCurrentLap.LapTimeSeconds, Converter={StaticResource SecondsToLapTime}}" Foreground="{StaticResource CurrentInk}" FontSize="11"/><TextBlock Text="{Binding SelectedComparisonReferenceLap.LapTimeSeconds, Converter={StaticResource SecondsToLapTime}}" Foreground="{StaticResource ReferenceInk}" FontSize="11" Margin="7,0,0,0"/></StackPanel>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource TimingCard}">
+                    <StackPanel>
+                        <TextBlock Text="S1" Style="{StaticResource Muted}"/>
+                        <TextBlock Text="{Binding Sector1DeltaText}" Style="{StaticResource TimingDelta}" Foreground="{Binding LapComparison, Converter={StaticResource TimeColor}, ConverterParameter=0}"/>
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="{Binding Sector1CurrentText}" Foreground="{StaticResource CurrentInk}" FontSize="11"/><TextBlock Text="{Binding Sector1ReferenceText}" Foreground="{StaticResource ReferenceInk}" FontSize="11" Margin="7,0,0,0"/></StackPanel>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource TimingCard}">
+                    <StackPanel>
+                        <TextBlock Text="S2" Style="{StaticResource Muted}"/>
+                        <TextBlock Text="{Binding Sector2DeltaText}" Style="{StaticResource TimingDelta}" Foreground="{Binding LapComparison, Converter={StaticResource TimeColor}, ConverterParameter=1}"/>
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="{Binding Sector2CurrentText}" Foreground="{StaticResource CurrentInk}" FontSize="11"/><TextBlock Text="{Binding Sector2ReferenceText}" Foreground="{StaticResource ReferenceInk}" FontSize="11" Margin="7,0,0,0"/></StackPanel>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource TimingCard}" Margin="0,0,0,7">
+                    <StackPanel>
+                        <TextBlock Text="S3" Style="{StaticResource Muted}"/>
+                        <TextBlock Text="{Binding Sector3DeltaText}" Style="{StaticResource TimingDelta}" Foreground="{Binding LapComparison, Converter={StaticResource TimeColor}, ConverterParameter=2}"/>
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="{Binding Sector3CurrentText}" Foreground="{StaticResource CurrentInk}" FontSize="11"/><TextBlock Text="{Binding Sector3ReferenceText}" Foreground="{StaticResource ReferenceInk}" FontSize="11" Margin="7,0,0,0"/></StackPanel>
+                    </StackPanel>
+                </Border>
+            </UniformGrid>
+            <Border x:Name="CornerDetail" Grid.Row="1" Grid.Column="1" Padding="10,8" Margin="0,0,0,7">
+                <Border.Style>
+                    <Style TargetType="Border" BasedOn="{StaticResource CardStyle}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding SelectedCorner}" Value="{x:Null}">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <StackPanel>
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding SelectedCornerLossText}" FontSize="17" FontWeight="SemiBold"
+                                   Foreground="{Binding SelectedCorner.DeltaSeconds, Converter={StaticResource TimeColor}}"/>
+                        <TextBlock Text="{Binding ReviewTitle}" Style="{StaticResource Heading}"/>
+                    </DockPanel>
+                    <ItemsControl ItemsSource="{Binding PhaseReadings}" Margin="0,6,-6,3">
+                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="3"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate><DataTemplate>
+                            <Button Style="{StaticResource Jump}" Margin="0,0,6,0" ToolTip="{Binding Hint}"
+                                    Command="{Binding DataContext.JumpComparisonCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding Location}">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="{Binding Name}" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding Text}" Margin="9,0,0,0" FontSize="13" FontWeight="SemiBold"
+                                        Foreground="{Binding Delta, Converter={StaticResource TimeColor}}"/>
+                                </StackPanel>
+                            </Button>
+                        </DataTemplate></ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <ItemsControl ItemsSource="{Binding CornerMetrics}" Margin="0,3,0,4">
+                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="5"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate><DataTemplate>
+                            <StackPanel ToolTip="{Binding Difference}">
+                                <TextBlock Text="{Binding Label}" Style="{StaticResource Muted}"/>
+                                <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left">
+                                    <TextBlock Text="{Binding Difference}" Style="{StaticResource SummaryNumber}" Margin="0,1,6,1"/>
+                                </Viewbox>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="{Binding Current}" Foreground="{StaticResource CurrentInk}" FontSize="11"/>
+                                    <TextBlock Text="{Binding Reference}" Foreground="{StaticResource ReferenceInk}" FontSize="11" Margin="8,0,0,0"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </DataTemplate></ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Text="{Binding CornerReviewHint}" FontSize="12" Foreground="#A8D8FD" ToolTip="{Binding OtherLapEvidence}" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+            </Border>
+
+            <Border x:Name="ChartPanel" Grid.Row="2" Grid.Column="1" Panel.ZIndex="1" Style="{StaticResource CardStyle}" Padding="10,7">
+                <Grid>
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <DockPanel Margin="0,0,0,5">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <RadioButton x:Name="RangeMode" GroupName="Range" Content="所选区间" Click="RangeMode_OnClick">
+                                <RadioButton.Style>
+                                    <Style TargetType="RadioButton" BasedOn="{StaticResource Mode}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding SelectedCorner}" Value="{x:Null}">
+                                                <Setter Property="IsEnabled" Value="False"/>
+                                                <Setter Property="Opacity" Value="0.45"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </RadioButton.Style>
+                            </RadioButton>
+                            <RadioButton x:Name="FullMode" GroupName="Range" Content="全圈" Style="{StaticResource Mode}" IsChecked="True"/>
+                            <Button x:Name="ExpandChart" Content="⛶  放大" Click="ExpandChart_OnClick" Style="{StaticResource IconButtonStyle}" Padding="9,3" Margin="8,0,0,0"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="TracesMode" Content="遥测曲线" Style="{StaticResource Mode}" GroupName="Detail" IsChecked="True"/>
+                            <RadioButton x:Name="DetailsMode" Content="走线与动作" Style="{StaticResource Mode}" GroupName="Detail" IsEnabled="{Binding CanFocusHighlight}"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <r:LapComparisonChartControl x:Name="Chart" Grid.Row="1" Visibility="{Binding IsChecked, ElementName=TracesMode, Converter={StaticResource BoolToVisibility}}" Cursor="Cross" ClipToBounds="True"
+                                                 CurrentSamples="{Binding ComparisonCurrentSamples}" ReferenceSamples="{Binding ComparisonReferenceSamples}"
+                                                 CurrentGaps="{Binding LapComparison.CurrentSeries.Gaps}" ReferenceGaps="{Binding LapComparison.ReferenceSeries.Gaps}"
+                                                 DeltaCurve="{Binding LapComparison.DeltaCurve}" CursorDistance="{Binding ComparisonDistanceMeters}"
+                                                 RangeStart="{Binding SelectedCorner.StartDistanceMeters, FallbackValue=0}" RangeEnd="{Binding SelectedCorner.EndDistanceMeters, FallbackValue=0}"
+                                                 ZoomToRange="{Binding IsChecked, ElementName=RangeMode}" DistanceRequested="Chart_OnDistanceRequested"/>
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                  Visibility="{Binding IsChecked, ElementName=DetailsMode, Converter={StaticResource BoolToVisibility}}">
+                        <Grid Margin="0,3,7,4">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="1.02*"/><ColumnDefinition Width="1.14*"/></Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,14,0">
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding SelectedLineOffset}" Foreground="#55C8FF" FontSize="15" FontWeight="SemiBold"/>
+                                    <TextBlock Text="横向偏差" FontSize="13" FontWeight="SemiBold"/>
+                                </DockPanel>
+                                <TextBlock Text="当前相对参考 · 上右 / 下左" Style="{StaticResource Muted}" Margin="0,3,0,5" ToolTip="正值在右，每个弯组独立缩放。"/>
+                                <controls:LineOffsetChart Height="76" ClipToBounds="True" Cursor="Cross" Data="{Binding SelectedCorner.Line}" Distance="{Binding ComparisonDistanceMeters}"/>
+                                <DockPanel Margin="0,3,0,10">
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding ComparisonDistanceMeters, StringFormat={}{0:F1} m}" FontSize="11"/>
+                                    <TextBlock Text="{Binding LineSummary}" Style="{StaticResource Muted}" ToolTip="{Binding LineSummary}"/>
+                                </DockPanel>
+                                <Button Content="{Binding CornerHighlightText}" Command="{Binding JumpWindowCommand}" CommandParameter="Highlight"
+                                        Style="{StaticResource Jump}" Padding="4,6" IsEnabled="{Binding CanFocusHighlight}"/>
+                                <Button Content="{Binding FollowingText}" Command="{Binding JumpWindowCommand}" CommandParameter="Next"
+                                        Style="{StaticResource Jump}" Padding="4,6" Margin="0,5,0,9" IsEnabled="{Binding CanFocusFollowing}"/>
+                                <TextBlock Text="{Binding OtherLapEvidence}" TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <Grid Margin="4,0,6,5">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="1.85*"/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                    <TextBlock Text="动作" Style="{StaticResource Muted}"/>
+                                    <TextBlock Text="当前" Grid.Column="1" Foreground="{StaticResource CurrentInk}" HorizontalAlignment="Right"/>
+                                    <TextBlock Text="参考" Grid.Column="2" Foreground="{StaticResource ReferenceInk}" HorizontalAlignment="Right"/>
+                                    <TextBlock Text="差值" Grid.Column="3" HorizontalAlignment="Right"/>
+                                </Grid>
+                                <ItemsControl ItemsSource="{Binding ActionReadings}" AlternationCount="2">
+                                    <ItemsControl.ItemTemplate><DataTemplate>
+                                        <Button Command="{Binding DataContext.JumpComparisonCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding Distance}" IsEnabled="{Binding CanSeek}" ToolTip="{Binding Distance, StringFormat={}{0:F1} m}">
+                                            <Button.Template><ControlTemplate TargetType="Button">
+                                                <Border x:Name="Row" Padding="4,1,6,1" Background="Transparent">
+                                                    <ContentPresenter/>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="#193B57"/></Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate></Button.Template>
+                                            <Grid Height="16" Cursor="Hand">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="1.85*"/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Name}" Style="{StaticResource Muted}"/>
+                                                    <TextBlock Text="{Binding Unit}" FontSize="9" Foreground="#7492AC" Margin="3,0,0,0" VerticalAlignment="Bottom"/>
+                                                </StackPanel>
+                                                <TextBlock Text="{Binding Current}" Grid.Column="1" Foreground="{StaticResource CurrentInk}" HorizontalAlignment="Right"/>
+                                                <TextBlock Text="{Binding Reference}" Grid.Column="2" Foreground="{StaticResource ReferenceInk}" HorizontalAlignment="Right"/>
+                                                <TextBlock Text="{Binding Difference}" Grid.Column="3" HorizontalAlignment="Right"/>
+                                            </Grid>
+                                        </Button>
+                                    </DataTemplate></ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Grid>
+                    </ScrollViewer>
+                    <TextBlock Grid.Row="2">
+                        <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource Muted}">
+                            <Setter Property="Text" Value="点击曲线定位 · 全圈从过线计时，区间从起点计时，缺帧处留空。"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsChecked, ElementName=DetailsMode}" Value="True">
+                                    <Setter Property="Text" Value="点选动作跳到当前圈位置。横向偏差按同一截面计算，后续直道单独计时。"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style></TextBlock.Style>
+                    </TextBlock>
                 </Grid>
             </Border>
         </Grid>

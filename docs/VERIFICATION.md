@@ -1,4 +1,14 @@
-# 第一可运行版本验证记录
+# ApexTrace v0.8.0 验证记录
+
+Windows x64 上从 Git 暂存内容导出干净源码，锁定依赖后运行 Release 测试。含本机回归样本共 534 项通过，0 项失败。LMU 未运行，两项实时共享内存检查跳过。另用自包含程序启动离线回放并抓取中英文页面。未验证所有显示缩放组合或全新 Windows 安装。
+
+斯帕实录的 218,623 帧按原始顺序保存并读回。核对 JSON 样本、CSV 和 Parquet 行数，验证 19 项包内摘要。重开列表可命中索引缓存。此项使用私有实录，仓库不附带原始数据。
+
+## Optional local regression data
+
+The storage tests use optional recordings with known ground truth. These tests skip when their samples are absent. A developer with the matching files can use an ignored `tests/ApexTrace.Storage.Tests/local-recordings.json` or point `APEXTRACE_TEST_RECORDINGS` at a JSON file. Its keys are fixture aliases such as `Daytona.apextrace` and `Spa.duckdb`. Values are absolute paths or file names relative to the ApexTrace sessions, LMU telemetry or LMU results directory. Set `LMU_HOME` to the installation directory when required.
+
+## v0.1.0 历史记录
 
 验证日期：2026-07-18（Asia/Shanghai）
 

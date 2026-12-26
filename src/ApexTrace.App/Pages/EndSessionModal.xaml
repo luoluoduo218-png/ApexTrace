@@ -11,7 +11,10 @@
                     <StackPanel><TextBlock Text="时长" Style="{StaticResource LabelStyle}"/><TextBlock Text="{Binding DurationText}" FontSize="23" FontWeight="SemiBold"/></StackPanel>
                 </UniformGrid>
             </Border>
-            <TextBlock Text="会话名称将使用赛道与记录时间自动生成。" Style="{StaticResource LabelStyle}" Margin="0,0,0,22"/>
+            <TextBlock Text="{Binding CaptureHealthText}" FontSize="13" Foreground="#A9CBEA" TextWrapping="Wrap" Margin="0,0,0,8"/>
+            <TextBlock Text="{Binding Diagnosis.Summary}" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,6"/>
+            <TextBlock Text="{Binding ReviewDescription}" Style="{StaticResource LabelStyle}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+            <TextBlock Text="{Binding ReviewError}" TextWrapping="Wrap" Foreground="{StaticResource WarningAmberBrush}" Margin="0,0,0,10"/>
             <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="10"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <Button Content="放弃记录" Command="{Binding DiscardCommand}" Focusable="False" Style="{StaticResource DangerButtonStyle}"/>
                 <Button Grid.Column="2" Content="导出文件" Command="{Binding ExportDefaultCommand}" Focusable="False" Style="{StaticResource BaseButtonStyle}"/>

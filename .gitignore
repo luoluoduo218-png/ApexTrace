@@ -5,7 +5,15 @@
 **/obj/
 TestResults/
 artifacts/
+/ApexTrace-完整版/
+/ApexTrace-完整版.zip
 screenshots/
+/rick-v2-run/
+/zelda-upgrade/
+*.apextrace
+*.duckdb
+*.ndjson
+local-recordings.json
 *.user
 *.suo
 ApexTrace_Codex_Development_Package.zip

@@ -165,17 +165,38 @@ public sealed class SteeringIndicatorControl : SKElement
 
 public sealed class ReplayTimelineControl : SKElement
 {
-    public static readonly DependencyProperty EventsProperty = DependencyProperty.Register(nameof(Events), typeof(IReadOnlyList<DrivingEvent>), typeof(ReplayTimelineControl), new FrameworkPropertyMetadata(Array.Empty<DrivingEvent>(), FrameworkPropertyMetadataOptions.AffectsRender));
-    public static readonly DependencyProperty StartSecondsProperty = DependencyProperty.Register(nameof(StartSeconds), typeof(double), typeof(ReplayTimelineControl), new FrameworkPropertyMetadata(0d, FrameworkPropertyMetadataOptions.AffectsRender));
-    public static readonly DependencyProperty DurationSecondsProperty = DependencyProperty.Register(nameof(DurationSeconds), typeof(double), typeof(ReplayTimelineControl), new FrameworkPropertyMetadata(0d, FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty EventsProperty = DependencyProperty.Register(nameof(Events), typeof(IReadOnlyList<DrivingEvent>), typeof(ReplayTimelineControl), new FrameworkPropertyMetadata(Array.Empty<DrivingEvent>(), FrameworkPropertyMetadataOptions.AffectsRender, OnEventsChanged));
+    public static readonly DependencyProperty StartSecondsProperty = DependencyProperty.Register(nameof(StartSeconds), typeof(double), typeof(ReplayTimelineControl), new FrameworkPropertyMetadata(0d, FrameworkPropertyMetadataOptions.AffectsRender, OnStaticTimelineChanged));
+    public static readonly DependencyProperty DurationSecondsProperty = DependencyProperty.Register(nameof(DurationSeconds), typeof(double), typeof(ReplayTimelineControl), new FrameworkPropertyMetadata(0d, FrameworkPropertyMetadataOptions.AffectsRender, OnStaticTimelineChanged));
     public static readonly DependencyProperty ProgressProperty = DependencyProperty.Register(nameof(Progress), typeof(double), typeof(ReplayTimelineControl), new FrameworkPropertyMetadata(0d, FrameworkPropertyMetadataOptions.AffectsRender | FrameworkPropertyMetadataOptions.BindsTwoWayByDefault));
+    public static readonly DependencyProperty IsScrubbingProperty = DependencyProperty.Register(nameof(IsScrubbing), typeof(bool), typeof(ReplayTimelineControl), new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.BindsTwoWayByDefault));
+
+    private static readonly SKTypeface TimelineTypeface = SKTypeface.FromFamilyName("Microsoft YaHei UI");
+    private IReadOnlyList<DrivingEvent> _orderedEvents = [];
+    private SKPicture? _staticLayer;
+    private int _staticLayerWidth;
+    private int _staticLayerHeight;
 
     public ReplayTimelineControl()
     {
         PaintSurface += OnPaintSurface;
-        MouseLeftButtonDown += (_, e) => { CaptureMouse(); SetProgress(e.GetPosition(this).X); };
-        MouseMove += (_, e) => { if (e.LeftButton == MouseButtonState.Pressed) SetProgress(e.GetPosition(this).X); };
-        MouseLeftButtonUp += (_, _) => ReleaseMouseCapture();
+        MouseLeftButtonDown += (_, e) =>
+        {
+            CaptureMouse();
+            SetCurrentValue(IsScrubbingProperty, true);
+            SetProgress(e.GetPosition(this).X);
+        };
+        MouseMove += (_, e) =>
+        {
+            if (IsMouseCaptured && e.LeftButton == MouseButtonState.Pressed) SetProgress(e.GetPosition(this).X);
+        };
+        MouseLeftButtonUp += (_, _) =>
+        {
+            ReleaseMouseCapture();
+            SetCurrentValue(IsScrubbingProperty, false);
+        };
+        LostMouseCapture += (_, _) => SetCurrentValue(IsScrubbingProperty, false);
+        Unloaded += (_, _) => InvalidateStaticLayer();
         Cursor = Cursors.SizeWE;
     }
 
@@ -183,8 +204,32 @@ public sealed class ReplayTimelineControl : SKElement
     public double StartSeconds { get => (double)GetValue(StartSecondsProperty); set => SetValue(StartSecondsProperty, value); }
     public double DurationSeconds { get => (double)GetValue(DurationSecondsProperty); set => SetValue(DurationSecondsProperty, value); }
     public double Progress { get => (double)GetValue(ProgressProperty); set => SetValue(ProgressProperty, value); }
+    public bool IsScrubbing { get => (bool)GetValue(IsScrubbingProperty); set => SetValue(IsScrubbingProperty, value); }
 
-    private void SetProgress(double x) => Progress = Math.Clamp(x / Math.Max(1, ActualWidth), 0, 1);
+    private static void OnEventsChanged(DependencyObject dependencyObject, DependencyPropertyChangedEventArgs args)
+    {
+        var control = (ReplayTimelineControl)dependencyObject;
+        control._orderedEvents = (args.NewValue as IReadOnlyList<DrivingEvent> ?? [])
+            .OrderBy(item => item.SessionElapsedSeconds).ToArray();
+        control.InvalidateStaticLayer();
+    }
+
+    private static void OnStaticTimelineChanged(DependencyObject dependencyObject, DependencyPropertyChangedEventArgs _) =>
+        ((ReplayTimelineControl)dependencyObject).InvalidateStaticLayer();
+
+    private void InvalidateStaticLayer()
+    {
+        _staticLayer?.Dispose();
+        _staticLayer = null;
+        _staticLayerWidth = 0;
+        _staticLayerHeight = 0;
+    }
+
+    private void SetProgress(double x)
+    {
+        SetCurrentValue(ProgressProperty, Math.Clamp(x / Math.Max(1, ActualWidth), 0, 1));
+        GetBindingExpression(ProgressProperty)?.UpdateSource();
+    }
 
     private void OnPaintSurface(object? sender, SKPaintSurfaceEventArgs e)
     {
@@ -192,6 +237,33 @@ public sealed class ReplayTimelineControl : SKElement
         canvas.Clear(SKColors.Transparent);
         var width = e.Info.Width;
         var height = e.Info.Height;
+        EnsureStaticLayer(width, height);
+        if (_staticLayer is not null) canvas.DrawPicture(_staticLayer);
+        var baseline = height - 18f;
+
+        var progressX = (float)(Math.Clamp(Progress, 0, 1) * width);
+        using var cursor = new SKPaint { Color = SKColors.White, StrokeWidth = 2, IsAntialias = true };
+        using var knob = new SKPaint { Color = SKColor.Parse("#F4F7FB"), IsAntialias = true };
+        canvas.DrawLine(progressX, 2, progressX, baseline + 9, cursor);
+        canvas.DrawCircle(progressX, baseline + 9, 8, knob);
+    }
+
+    private void EnsureStaticLayer(int width, int height)
+    {
+        if (width <= 0 || height <= 0) return;
+        if (_staticLayer is not null && _staticLayerWidth == width && _staticLayerHeight == height) return;
+        InvalidateStaticLayer();
+
+        using var recorder = new SKPictureRecorder();
+        var canvas = recorder.BeginRecording(new SKRect(0, 0, width, height));
+        DrawStaticLayer(canvas, width, height);
+        _staticLayer = recorder.EndRecording();
+        _staticLayerWidth = width;
+        _staticLayerHeight = height;
+    }
+
+    private void DrawStaticLayer(SKCanvas canvas, int width, int height)
+    {
         var baseline = height - 18f;
         using var line = new SKPaint { Color = SKColor.Parse("#25415F"), StrokeWidth = 2, IsAntialias = true };
         using var waveform = new SKPaint { Color = SKColor.Parse("#1767C5"), StrokeWidth = 1, IsAntialias = true };
@@ -210,18 +282,20 @@ public sealed class ReplayTimelineControl : SKElement
         var duration = Math.Max(0.001, DurationSeconds);
         var endSeconds = StartSeconds + duration;
         var lastLabelRight = new[] { float.NegativeInfinity, float.NegativeInfinity };
-        foreach (var item in Events
-                     .Where(item => item.SessionElapsedSeconds >= StartSeconds - 0.001
-                         && item.SessionElapsedSeconds <= endSeconds + 0.001)
-                     .OrderBy(item => item.SessionElapsedSeconds))
+        using var marker = new SKPaint { IsAntialias = true };
+        using var markerLine = new SKPaint { StrokeWidth = 1.2f, IsAntialias = true };
+        using var text = new SKPaint { TextSize = 10, IsAntialias = true, Typeface = TimelineTypeface };
+        using var path = new SKPath();
+        foreach (var item in _orderedEvents.Where(item => item.SessionElapsedSeconds >= StartSeconds - 0.001
+                     && item.SessionElapsedSeconds <= endSeconds + 0.001))
         {
             var ratio = Math.Clamp((item.SessionElapsedSeconds - StartSeconds) / duration, 0, 1);
             var x = (float)(ratio * width);
             var (color, label) = TimelineEventStyle(item);
-            using var marker = new SKPaint { Color = color, IsAntialias = true };
-            using var markerLine = new SKPaint { Color = color.WithAlpha(150), StrokeWidth = 1.2f, IsAntialias = true };
-            using var text = new SKPaint { Color = color, TextSize = 10, IsAntialias = true, Typeface = SKTypeface.FromFamilyName("Microsoft YaHei UI") };
-            using var path = new SKPath();
+            marker.Color = color;
+            markerLine.Color = color.WithAlpha(150);
+            text.Color = color;
+            path.Reset();
             path.MoveTo(x, baseline - 3);
             path.LineTo(x - 5, baseline - 11);
             path.LineTo(x + 5, baseline - 11);
@@ -242,12 +316,6 @@ public sealed class ReplayTimelineControl : SKElement
             canvas.DrawText(label, labelLeft, labelBaseline, text);
             lastLabelRight[lane] = labelLeft + labelWidth;
         }
-
-        var progressX = (float)(Math.Clamp(Progress, 0, 1) * width);
-        using var cursor = new SKPaint { Color = SKColors.White, StrokeWidth = 2, IsAntialias = true };
-        using var knob = new SKPaint { Color = SKColor.Parse("#F4F7FB"), IsAntialias = true };
-        canvas.DrawLine(progressX, 2, progressX, baseline + 9, cursor);
-        canvas.DrawCircle(progressX, baseline + 9, 8, knob);
     }
 
     private static (SKColor Color, string Label) TimelineEventStyle(DrivingEvent item) => item.Type switch
@@ -275,6 +343,9 @@ public sealed class ReplayTimelineControl : SKElement
 
 public sealed class PedalTraceControl : SKElement
 {
+    private static readonly SKTypeface PedalTypeface = SKTypeface.FromFamilyName("Microsoft YaHei UI");
+    private static readonly SKTypeface PedalBoldTypeface = SKTypeface.FromFamilyName("Microsoft YaHei UI", SKFontStyle.Bold);
+
     public static readonly DependencyProperty SamplesProperty = DependencyProperty.Register(
         nameof(Samples), typeof(IReadOnlyList<TelemetrySample>), typeof(PedalTraceControl),
         new FrameworkPropertyMetadata(Array.Empty<TelemetrySample>(), FrameworkPropertyMetadataOptions.AffectsRender));
@@ -458,11 +529,37 @@ public sealed class PedalTraceControl : SKElement
     {
         if (!double.IsFinite(currentTimeSeconds) || Samples.Count == 0) return (0, 0);
         var windowStart = currentTimeSeconds - historySeconds;
-        var start = 0;
-        while (start < Samples.Count && Samples[start].SessionElapsedSeconds < windowStart) start++;
-        var end = start;
-        while (end < Samples.Count && Samples[end].SessionElapsedSeconds <= currentTimeSeconds + 0.001) end++;
+        // Retain the sample immediately before the window so the clipped segment
+        // crosses the left edge continuously instead of popping one sample at a time.
+        var start = Math.Max(0, LowerBound(windowStart) - 1);
+        var end = UpperBound(currentTimeSeconds + 0.001);
         return (start, end);
+
+        int LowerBound(double target)
+        {
+            var low = 0;
+            var high = Samples.Count;
+            while (low < high)
+            {
+                var middle = low + (high - low) / 2;
+                if (Samples[middle].SessionElapsedSeconds < target) low = middle + 1;
+                else high = middle;
+            }
+            return low;
+        }
+
+        int UpperBound(double target)
+        {
+            var low = 0;
+            var high = Samples.Count;
+            while (low < high)
+            {
+                var middle = low + (high - low) / 2;
+                if (Samples[middle].SessionElapsedSeconds <= target) low = middle + 1;
+                else high = middle;
+            }
+            return low;
+        }
     }
 
     private void DrawCurrentPosition(SKCanvas canvas, SKRect plot, SKColor throttleColor, SKColor brakeColor)
@@ -488,141 +585,6 @@ public sealed class PedalTraceControl : SKElement
         Color = color,
         TextSize = size,
         IsAntialias = true,
-        Typeface = SKTypeface.FromFamilyName("Microsoft YaHei UI", bold ? SKFontStyle.Bold : SKFontStyle.Normal)
+        Typeface = bold ? PedalBoldTypeface : PedalTypeface
     };
-}
-
-public sealed class LapComparisonChartControl : SKElement
-{
-    public static readonly DependencyProperty CurrentSamplesProperty = DependencyProperty.Register(
-        nameof(CurrentSamples), typeof(IReadOnlyList<TelemetrySample>), typeof(LapComparisonChartControl),
-        new FrameworkPropertyMetadata(Array.Empty<TelemetrySample>(), FrameworkPropertyMetadataOptions.AffectsRender));
-    public static readonly DependencyProperty ReferenceSamplesProperty = DependencyProperty.Register(
-        nameof(ReferenceSamples), typeof(IReadOnlyList<TelemetrySample>), typeof(LapComparisonChartControl),
-        new FrameworkPropertyMetadata(Array.Empty<TelemetrySample>(), FrameworkPropertyMetadataOptions.AffectsRender));
-    public static readonly DependencyProperty ShowPedalsProperty = DependencyProperty.Register(
-        nameof(ShowPedals), typeof(bool), typeof(LapComparisonChartControl),
-        new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
-
-    public LapComparisonChartControl() => PaintSurface += OnPaintSurface;
-
-    public IReadOnlyList<TelemetrySample> CurrentSamples
-    {
-        get => (IReadOnlyList<TelemetrySample>)GetValue(CurrentSamplesProperty);
-        set => SetValue(CurrentSamplesProperty, value);
-    }
-
-    public IReadOnlyList<TelemetrySample> ReferenceSamples
-    {
-        get => (IReadOnlyList<TelemetrySample>)GetValue(ReferenceSamplesProperty);
-        set => SetValue(ReferenceSamplesProperty, value);
-    }
-
-    public bool ShowPedals
-    {
-        get => (bool)GetValue(ShowPedalsProperty);
-        set => SetValue(ShowPedalsProperty, value);
-    }
-
-    private void OnPaintSurface(object? sender, SKPaintSurfaceEventArgs e)
-    {
-        var canvas = e.Surface.Canvas;
-        canvas.Clear(SKColors.Transparent);
-        var width = e.Info.Width;
-        var height = e.Info.Height;
-        if (width < 100 || height < 60) return;
-
-        var plot = new SKRect(38, 8, width - 10, height - 22);
-        var distanceMaximum = CurrentSamples.Concat(ReferenceSamples)
-            .Where(sample => sample.Quality.IsLapDistanceValid && double.IsFinite(sample.LapDistanceMeters) && sample.LapDistanceMeters >= 0)
-            .Select(sample => sample.LapDistanceMeters).DefaultIfEmpty(100).Max();
-        distanceMaximum = Math.Max(100, distanceMaximum);
-        var valueMaximum = ShowPedals
-            ? 1d
-            : Math.Max(100, Math.Ceiling(CurrentSamples.Concat(ReferenceSamples)
-                .Select(sample => sample.SpeedMetersPerSecond * 3.6).DefaultIfEmpty(100).Max() / 50) * 50);
-
-        using var grid = new SKPaint { Color = SKColor.Parse("#223346"), StrokeWidth = 1, IsAntialias = true };
-        using var axisText = new SKPaint { Color = SKColor.Parse("#9AA8B7"), TextSize = 9, IsAntialias = true, Typeface = SKTypeface.FromFamilyName("Microsoft YaHei UI") };
-        for (var index = 0; index <= 2; index++)
-        {
-            var ratio = index / 2f;
-            var y = plot.Bottom - ratio * plot.Height;
-            canvas.DrawLine(plot.Left, y, plot.Right, y, grid);
-            var label = ShowPedals ? $"{index * 50}%" : $"{valueMaximum * ratio:F0}";
-            canvas.DrawText(label, plot.Left - axisText.MeasureText(label) - 5, y + 3, axisText);
-        }
-        for (var index = 0; index <= 6; index++)
-        {
-            var ratio = index / 6f;
-            var x = plot.Left + ratio * plot.Width;
-            canvas.DrawLine(x, plot.Top, x, plot.Bottom, grid);
-            var label = (distanceMaximum * ratio / 1000).ToString("F1");
-            canvas.DrawText(label, Math.Clamp(x - axisText.MeasureText(label) / 2, plot.Left, plot.Right - axisText.MeasureText(label)), plot.Bottom + 12, axisText);
-        }
-        using var sector = new SKPaint { Color = SKColor.Parse("#647487"), StrokeWidth = 1, PathEffect = SKPathEffect.CreateDash([4, 4], 0) };
-        for (var index = 1; index <= 2; index++)
-        {
-            var x = plot.Left + plot.Width * index / 3;
-            canvas.DrawLine(x, plot.Top, x, plot.Bottom, sector);
-            canvas.DrawText($"S{index + 1}", x + 4, plot.Top + 11, axisText);
-        }
-        canvas.DrawText("S1", plot.Left + 4, plot.Top + 11, axisText);
-        canvas.DrawText("赛道距离 (km)", plot.Right - axisText.MeasureText("赛道距离 (km)"), height - 2, axisText);
-
-        if (ShowPedals)
-        {
-            DrawChannel(canvas, CurrentSamples, plot, distanceMaximum, valueMaximum, sample => sample.Throttle, SKColor.Parse("#2B8CFF"), false);
-            DrawChannel(canvas, CurrentSamples, plot, distanceMaximum, valueMaximum, sample => sample.Brake, SKColor.Parse("#2B8CFF"), true);
-            DrawChannel(canvas, ReferenceSamples, plot, distanceMaximum, valueMaximum, sample => sample.Throttle, SKColor.Parse("#FF9D2E"), false);
-            DrawChannel(canvas, ReferenceSamples, plot, distanceMaximum, valueMaximum, sample => sample.Brake, SKColor.Parse("#FF9D2E"), true);
-        }
-        else
-        {
-            DrawChannel(canvas, CurrentSamples, plot, distanceMaximum, valueMaximum, sample => sample.SpeedMetersPerSecond * 3.6, SKColor.Parse("#2B8CFF"), false);
-            DrawChannel(canvas, ReferenceSamples, plot, distanceMaximum, valueMaximum, sample => sample.SpeedMetersPerSecond * 3.6, SKColor.Parse("#FF9D2E"), false);
-        }
-    }
-
-    private static void DrawChannel(
-        SKCanvas canvas,
-        IReadOnlyList<TelemetrySample> samples,
-        SKRect plot,
-        double distanceMaximum,
-        double valueMaximum,
-        Func<TelemetrySample, double> selector,
-        SKColor color,
-        bool dashed)
-    {
-        if (samples.Count == 0) return;
-        using var path = new SKPath();
-        var started = false;
-        var stride = Math.Max(1, samples.Count / Math.Max(100, (int)plot.Width * 2));
-        for (var index = 0; index < samples.Count; index += stride) Add(samples[index]);
-        if ((samples.Count - 1) % stride != 0) Add(samples[^1]);
-        using var paint = new SKPaint
-        {
-            Color = color,
-            Style = SKPaintStyle.Stroke,
-            StrokeWidth = dashed ? 1.3f : 1.8f,
-            IsAntialias = true,
-            StrokeJoin = SKStrokeJoin.Round,
-            PathEffect = dashed ? SKPathEffect.CreateDash([5, 3], 0) : null
-        };
-        if (started) canvas.DrawPath(path, paint);
-        return;
-
-        void Add(TelemetrySample sample)
-        {
-            if (!sample.Quality.IsLapDistanceValid || sample.LapDistanceMeters < 0) return;
-            var x = plot.Left + (float)(Math.Clamp(sample.LapDistanceMeters / distanceMaximum, 0, 1) * plot.Width);
-            var y = plot.Bottom - (float)(Math.Clamp(selector(sample) / valueMaximum, 0, 1) * plot.Height);
-            if (started) path.LineTo(x, y);
-            else
-            {
-                path.MoveTo(x, y);
-                started = true;
-            }
-        }
-    }
 }
